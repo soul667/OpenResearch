@@ -32,11 +32,12 @@ import { MediaPreview, mediaPreviewKind, type MediaPreviewKind } from "./MediaPr
 import { MediaToolbarSlot } from "./mediaToolbar";
 import { mediaUnavailable } from "./MediaUnavailable";
 import { normalizeMarkdownForRendering } from "../markdownNormalization";
-import { isExternalMarkdownTarget, rehypeNetworkImages, resolveMarkdownTarget } from "../markdownTarget";
+import { isExternalMarkdownTarget, localVideoTarget, rehypeNetworkImages, resolveMarkdownTarget } from "../markdownTarget";
 import { remarkFigures } from "../remarkFigures";
 import { useFileVersion } from "../useFileVersion";
 import { mdCodeComponents, remarkMathOptions, stableComponents } from "./Md";
 import { ImageMenu, VideoMenu } from "./ImageMenu";
+import { InlineVideo } from "./InlineVideo";
 import { matchPluginViewer, PluginViewerFrame } from "./PluginViewerFrame";
 import { fileNameOf } from "../download";
 import { filterArtifactEntries, sortArtifactEntries, type ArtifactOrder } from "./artifactTreeModel";
@@ -175,7 +176,12 @@ export function ArtifactMarkdown({
       },
       img: ({ src, alt }) => {
         if (!src || typeof src !== "string") return null;
-        const url = resolve(src);
+        const video = isExternalMarkdownTarget(src) ? null : localVideoTarget(src);
+        const url = resolve(video ?? src);
+        if (video) {
+          const name = fileNameOf(video);
+          return url ? <InlineVideo key={url} urls={[url]} name={name} label={alt ?? ""} /> : <span>{alt || name}</span>;
+        }
         if (!url) return null;
         if (isVideoFile(src)) {
           return (

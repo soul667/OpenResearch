@@ -141,7 +141,7 @@ import { selectionHarness } from "../modelSelection";
 import { releaseNotesUrl, useRestartApp, useUpdateStatus } from "./UpdateBanner";
 import { useColoredMarkdown, useThemePreference, type ThemePreference } from "../theme";
 import { useChatWidth, type ChatWidth } from "../chatWidth";
-import { useSideChatRailEnabled } from "../tabGroups";
+import { useSideChatRailEnabled, useSideChatRailIncludeOutputs } from "../tabGroups";
 import { m } from "../paraglide/messages.js";
 import { autoDir, fmtBytes, fmtClock, ltr } from "../i18n";
 import { setLocale, useLocale } from "../locale";
@@ -3980,6 +3980,7 @@ function AppearanceTab() {
   const [coloredMarkdown, setColoredMarkdown] = useColoredMarkdown();
   const [chatWidth, setChatWidth] = useChatWidth();
   const [sideChatRailEnabled, setSideChatRailEnabled] = useSideChatRailEnabled();
+  const [includeOutputs, setIncludeOutputs] = useSideChatRailIncludeOutputs();
 
   // Arrow keys move selection relative to the focused radio, with focus
   // following the new choice (WAI-ARIA radio pattern).
@@ -4076,6 +4077,18 @@ function AppearanceTab() {
             checked={sideChatRailEnabled}
             aria-label={m.settings_side_chat_rail_heading()}
             onClick={() => setSideChatRailEnabled(!sideChatRailEnabled)}
+          />
+        </div>
+        <div className={PROJECT_DEFAULT_ROW_CLASS_NAME}>
+          <div>
+            <div className="project-default-title text-base font-medium">{m.settings_side_chat_outputs_heading()}</div>
+            <p>{m.settings_side_chat_outputs_description()}</p>
+          </div>
+          <Switch
+            type="button"
+            checked={includeOutputs}
+            aria-label={m.settings_side_chat_outputs_heading()}
+            onClick={() => setIncludeOutputs(!includeOutputs)}
           />
         </div>
         <div className={PROJECT_DEFAULT_ROW_CLASS_NAME}>

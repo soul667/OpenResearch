@@ -121,6 +121,7 @@ import {
   toggleTabGroupCollapsed,
   ungroupTabGroup,
   useSideChatRailEnabled,
+  useSideChatRailIncludeOutputs,
   type ChatTabGroup,
 } from "./tabGroups";
 import type { LogSeek } from "./logWindow";
@@ -484,6 +485,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   };
   const [sideTabs, setSideTabs] = useState<SideChatViewDef[]>([]);
   const [sideChatRailEnabled] = useSideChatRailEnabled();
+  const [sideChatRailIncludeOutputs] = useSideChatRailIncludeOutputs();
   const [sideChatRailCollapsed, setSideChatRailCollapsed] = useState<boolean>(() => {
     try { return localStorage.getItem("side-chat-rail-collapsed") === "true"; }
     catch { return false; }
@@ -2473,11 +2475,13 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                   <div className="flex min-h-0 flex-1">
                     {(() => {
                       const railMap = new Map<string, SideChatRailItem>();
+                      const outputTabByKey = new Map<string, ContentTab>();
                       sideTabs.forEach((tab) => {
                         const key = tab.sessionId ?? "__draft__";
                         const session = tab.sessionId ? sessionsQuery.data?.find((item) => item.id === tab.sessionId) : undefined;
                         railMap.set(key, {
                           key,
+                          kind: "side",
                           sessionId: tab.sessionId,
                           title: session?.title?.trim() || m.side_chat_open(),
                           busy: session?.busy ?? false,
@@ -2490,6 +2494,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                           if (!railMap.has(session.id)) {
                             railMap.set(session.id, {
                               key: session.id,
+                              kind: "side",
                               sessionId: session.id,
                               title: session.title?.trim() || m.side_chat_open(),
                               busy: session.busy ?? false,
@@ -2497,6 +2502,62 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                             });
                           }
                         });
+                      if (sideChatRailIncludeOutputs) {
+                        orderedContentTabs.forEach((tab) => {
+                          if ("kind" in tab && tab.kind === "side") return;
+                          const key = rightTabKey(tab);
+                          outputTabByKey.set(key, tab);
+                          if (railMap.has(key)) return;
+                          if ("path" in tab) {
+                            railMap.set(key, {
+                              key,
+                              kind: "file",
+                              sessionId: null,
+                              title: tab.path.split("/").pop() || tab.path,
+                              busy: false,
+                              active: false,
+                            });
+                          } else if ("id" in tab) {
+                            const exp = experiments.find((e) => e.id === tab.id);
+                            railMap.set(key, {
+                              key,
+                              kind: "experiment",
+                              sessionId: null,
+                              title: exp ? exp.title || exp.slug : tab.id,
+                              busy: false,
+                              active: false,
+                            });
+                          } else if ("kind" in tab && tab.kind === "plan") {
+                            railMap.set(key, {
+                              key,
+                              kind: "plan",
+                              sessionId: null,
+                              title: m.chat_plan(),
+                              busy: false,
+                              active: false,
+                            });
+                          } else if ("kind" in tab) {
+                            railMap.set(key, {
+                              key,
+                              kind: "subagent",
+                              sessionId: null,
+                              title: spawnMeta[tab.spawnPartId]?.label ?? tab.label ?? m.app_subagent(),
+                              busy: spawnMeta[tab.spawnPartId]?.running ?? false,
+                              active: false,
+                            });
+                          } else {
+                            const exp = experiments.find((e) => e.id === tab.experimentId);
+                            railMap.set(key, {
+                              key,
+                              kind: "code",
+                              sessionId: null,
+                              title: exp?.slug ?? tab.branch,
+                              busy: false,
+                              active: false,
+                            });
+                          }
+                        });
+                      }
                       const railItems = [...railMap.values()];
                       return sideChatRailEnabled ? (
                         <SideChatTabRail
@@ -2508,11 +2569,30 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                             try { localStorage.setItem("side-chat-rail-collapsed", String(next)); } catch {}
                             return next;
                           })}
-                          onSelect={(sessionId) => openSideTab(sessionId)}
-                          onClose={(sessionId) => {
-                            const target = sideTabs.find((tab) => tab.sessionId === sessionId);
-                            if (target) closeSideTab(target);
-                            updateSideChatGroups((current) => removeTabFromGroup(current, sessionId ?? "__draft__"));
+                          onSelectItem={(item) => {
+                            if (item.kind === "side") {
+                              openSideTab(item.sessionId);
+                              return;
+                            }
+                            const targetTab = outputTabByKey.get(item.key);
+                            if (targetTab) selectRightTab(targetTab);
+                          }}
+                          onCloseItem={(item) => {
+                            if (item.kind === "side") {
+                              const target = sideTabs.find((tab) => tab.sessionId === item.sessionId);
+                              if (target) closeSideTab(target);
+                              updateSideChatGroups((current) => removeTabFromGroup(current, item.sessionId ?? "__draft__"));
+                              return;
+                            }
+                            const targetTab = outputTabByKey.get(item.key);
+                            if (targetTab) {
+                              if ("path" in targetTab) closeFileTab(targetTab);
+                              else if ("id" in targetTab) closeExperimentTab(targetTab);
+                              else if ("kind" in targetTab && targetTab.kind === "plan") closePlanTab(targetTab);
+                              else if ("kind" in targetTab && targetTab.kind === "subagent") closeSubagentTab(targetTab);
+                              else if (!("kind" in targetTab)) closeCodeTab(targetTab);
+                            }
+                            updateSideChatGroups((current) => removeTabFromGroup(current, item.key));
                           }}
                           onNewSideChat={(groupId) => {
                             if (groupId) {

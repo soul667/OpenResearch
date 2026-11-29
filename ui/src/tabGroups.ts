@@ -241,3 +241,47 @@ export function useSideChatRailEnabled(): [boolean, (enabled: boolean) => void] 
   );
   return [enabled, writeSideChatRailEnabled];
 }
+
+const SIDE_CHAT_RAIL_OUTPUTS_KEY = "side-chat-rail-include-outputs";
+const SIDE_CHAT_RAIL_OUTPUTS_EVENT = "orx:side-chat-rail-include-outputs";
+
+export function readSideChatRailIncludeOutputs(): boolean {
+  try {
+    return localStorage.getItem(SIDE_CHAT_RAIL_OUTPUTS_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+export function writeSideChatRailIncludeOutputs(enabled: boolean): void {
+  try {
+    localStorage.setItem(SIDE_CHAT_RAIL_OUTPUTS_KEY, String(enabled));
+  } catch {
+    // Ignore storage quota/security errors.
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(SIDE_CHAT_RAIL_OUTPUTS_EVENT));
+  }
+}
+
+function subscribeSideChatRailIncludeOutputs(callback: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === SIDE_CHAT_RAIL_OUTPUTS_KEY) callback();
+  };
+  window.addEventListener(SIDE_CHAT_RAIL_OUTPUTS_EVENT, callback);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    window.removeEventListener(SIDE_CHAT_RAIL_OUTPUTS_EVENT, callback);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+export function useSideChatRailIncludeOutputs(): [boolean, (enabled: boolean) => void] {
+  const enabled = useSyncExternalStore(
+    subscribeSideChatRailIncludeOutputs,
+    readSideChatRailIncludeOutputs,
+    () => false,
+  );
+  return [enabled, writeSideChatRailIncludeOutputs];
+}

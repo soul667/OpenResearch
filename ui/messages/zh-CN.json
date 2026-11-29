@@ -2591,5 +2591,7 @@
   "sidebar_tab_group_new_chat": "在分组中新建对话",
   "sidebar_tab_group_empty": "将对话拖到此处或通过菜单加入",
   "settings_side_chat_rail_heading": "侧边对话分组栏",
-  "settings_side_chat_rail_description": "在侧边对话左侧显示极简竖向侧边栏，用于按折叠分组整理侧边对话。"
+  "settings_side_chat_rail_description": "在侧边对话左侧显示极简竖向侧边栏，用于按折叠分组整理侧边对话。",
+  "settings_side_chat_outputs_heading": "在侧边文件夹中包含输出",
+  "settings_side_chat_outputs_description": "允许将打开的文件、实验、计划与子智能体输出作为文件夹子项一起管理。"
 }

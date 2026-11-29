@@ -2,33 +2,45 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { Menu } from "@base-ui/react/menu";
 import {
-  ChevronDown,
-  ChevronRight,
+  FileCode,
+  FlaskConical,
   Folder,
+  FolderOpen,
   FolderPlus,
   MessagesSquare,
   MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  ScrollText,
+  Users,
   X,
 } from "lucide-react";
 import { WorkspaceDomContext } from "../WorkspaceDom";
-import { fmtNumber } from "../i18n";
 import { m } from "../paraglide/messages.js";
-import {
-  type ChatTabGroup,
-} from "../tabGroups";
+import type { ChatTabGroup } from "../tabGroups";
 import { IconButton, MenuItem, Tooltip } from "./ui";
 
 const SIDE_CHAT_DRAG_MIME = "application/x-openresearch-side-chat";
 
+export type SideChatRailItemKind = "side" | "file" | "experiment" | "plan" | "subagent" | "code";
+
 export interface SideChatRailItem {
   key: string;
+  kind: SideChatRailItemKind;
   sessionId: string | null;
   title: string;
   busy: boolean;
   active: boolean;
+}
+
+function OutputKindIcon({ kind }: { kind: SideChatRailItemKind }) {
+  if (kind === "file") return <FileCode size={12} className="shrink-0 text-muted" />;
+  if (kind === "experiment") return <FlaskConical size={12} className="shrink-0 text-muted" />;
+  if (kind === "plan") return <ScrollText size={12} className="shrink-0 text-muted" />;
+  if (kind === "subagent") return <Users size={12} className="shrink-0 text-muted" />;
+  if (kind === "code") return <Folder size={12} className="shrink-0 text-muted" />;
+  return null;
 }
 
 export function SideChatTabRail({
@@ -36,8 +48,8 @@ export function SideChatTabRail({
   groups,
   collapsed,
   onToggleRail,
-  onSelect,
-  onClose,
+  onSelectItem,
+  onCloseItem,
   onNewSideChat,
   onCreateGroup,
   onToggleGroupCollapse,
@@ -50,8 +62,8 @@ export function SideChatTabRail({
   groups: readonly ChatTabGroup[];
   collapsed: boolean;
   onToggleRail: () => void;
-  onSelect: (sessionId: string | null) => void;
-  onClose: (sessionId: string | null) => void;
+  onSelectItem: (item: SideChatRailItem) => void;
+  onCloseItem: (item: SideChatRailItem) => void;
   onNewSideChat: (groupId?: string) => void;
   onCreateGroup: (tabKey?: string) => void;
   onToggleGroupCollapse: (groupId: string) => void;
@@ -89,21 +101,23 @@ export function SideChatTabRail({
         </Tooltip>
         <div className="my-1 h-px w-5 bg-border-variant" />
         <div className="flex flex-1 flex-col items-center gap-1 overflow-y-auto py-0.5">
-          {items.map((item) => {
-            return (
-              <Tooltip key={item.key} side="end" content={item.title}>
-                <button
-                  type="button"
-                  onClick={() => onSelect(item.sessionId)}
-                  className={`relative flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
-                    item.active ? "bg-panel text-text" : "text-subtext hover:bg-surface hover:text-text"
-                  }`}
-                >
+          {items.map((item) => (
+            <Tooltip key={item.key} side="end" content={item.title}>
+              <button
+                type="button"
+                onClick={() => onSelectItem(item)}
+                className={`relative flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+                  item.active ? "bg-panel text-text" : "text-subtext hover:bg-surface hover:text-text"
+                }`}
+              >
+                {item.kind === "side" ? (
                   <MessagesSquare size={14} className={item.busy ? "tool-running-shimmer" : ""} />
-                </button>
-              </Tooltip>
-            );
-          })}
+                ) : (
+                  <OutputKindIcon kind={item.kind} />
+                )}
+              </button>
+            </Tooltip>
+          ))}
         </div>
       </div>
     );
@@ -118,7 +132,7 @@ export function SideChatTabRail({
   });
   const ungroupedItems = items.filter((item) => !groupedKeys.has(item.key));
 
-  const renderChatRow = (item: SideChatRailItem) => (
+  const renderRow = (item: SideChatRailItem) => (
     <div
       key={item.key}
       draggable
@@ -131,13 +145,14 @@ export function SideChatTabRail({
         event.stopPropagation();
         setItemMenu({ item, x: event.clientX, y: event.clientY });
       }}
-      onClick={() => onSelect(item.sessionId)}
-      className={`group/side-item flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs transition-colors select-none ${
+      onClick={() => onSelectItem(item)}
+      className={`group/side-item flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs transition-colors select-none ${
         item.active
           ? "bg-panel font-medium text-text"
           : "text-subtext hover:bg-surface hover:text-text"
       }`}
     >
+      {item.kind !== "side" && <OutputKindIcon kind={item.kind} />}
       <span className={`min-w-0 flex-1 truncate ${item.busy ? "tool-running-shimmer" : ""}`}>
         {item.title}
       </span>
@@ -146,9 +161,9 @@ export function SideChatTabRail({
         aria-label={m.closable_tab_close_tab()}
         onClick={(event) => {
           event.stopPropagation();
-          onClose(item.sessionId);
+          onCloseItem(item);
         }}
-        className="flex h-4 w-4 shrink-0 items-center justify-center rounded-sm text-muted opacity-0 transition-opacity hover:bg-hover-strong hover:text-text group-hover/side-item:opacity-100"
+        className="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-sm text-muted opacity-0 transition-opacity hover:bg-hover-strong hover:text-text group-hover/side-item:opacity-100"
       >
         <X size={11} />
       </button>
@@ -182,7 +197,7 @@ export function SideChatTabRail({
         </div>
       </div>
 
-      <div className="flex flex-1 flex-col gap-1.5 overflow-y-auto px-2 pb-2">
+      <div className="flex flex-1 flex-col gap-1 overflow-y-auto px-1.5 pb-2">
         {renderedGroups.map(({ group, members }) => {
           const isEditing = editingGroupId === group.id;
           const displayName = group.name.trim() || m.sidebar_tab_group_untitled();
@@ -213,7 +228,7 @@ export function SideChatTabRail({
               className={`rounded-md transition-colors ${isDragTarget ? "bg-surface" : ""}`}
             >
               <div
-                className="group/group-head flex h-7 items-center justify-between gap-1 px-0.5"
+                className="group/group-head flex h-8 items-center justify-between gap-1 rounded-md px-1.5 hover:bg-surface"
                 onContextMenu={(event) => {
                   event.preventDefault();
                   event.stopPropagation();
@@ -241,7 +256,7 @@ export function SideChatTabRail({
                         setEditingGroupId(null);
                       }
                     }}
-                    className="h-5.5 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-xs font-medium text-text outline-none"
+                    className="h-6 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-xs font-medium text-text outline-none"
                   />
                 ) : (
                   <button
@@ -253,20 +268,14 @@ export function SideChatTabRail({
                       setDraftName(group.name);
                       setEditingGroupId(group.id);
                     }}
-                    className="inline-flex h-6 max-w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 text-xs font-medium text-subtext transition-colors hover:bg-surface hover:text-text"
+                    className="flex min-w-0 flex-1 items-center gap-1.5 text-start text-xs font-medium text-text"
                   >
-                    <Folder size={13} className="shrink-0 text-muted" />
-                    <span className="truncate">{displayName}</span>
-                    {group.collapsed && members.length > 0 && (
-                      <span className="shrink-0 text-muted tabular-nums">
-                        {fmtNumber(members.length)}
-                      </span>
-                    )}
                     {group.collapsed ? (
-                      <ChevronRight size={11} className="shrink-0 text-muted" />
+                      <Folder size={14} className="shrink-0 text-subtext" />
                     ) : (
-                      <ChevronDown size={11} className="shrink-0 text-muted" />
+                      <FolderOpen size={14} className="shrink-0 text-subtext" />
                     )}
+                    <span className="truncate">{displayName}</span>
                   </button>
                 )}
 
@@ -278,9 +287,9 @@ export function SideChatTabRail({
                       event.stopPropagation();
                       onNewSideChat(group.id);
                     }}
-                    className="flex h-5 w-5 items-center justify-center rounded-sm text-muted hover:bg-surface hover:text-text"
+                    className="flex h-5 w-5 items-center justify-center rounded-sm text-subtext hover:bg-hover-strong hover:text-text"
                   >
-                    <Plus size={12} />
+                    <Plus size={13} />
                   </button>
                   <button
                     type="button"
@@ -290,16 +299,16 @@ export function SideChatTabRail({
                       const rect = event.currentTarget.getBoundingClientRect();
                       setGroupMenu({ group, x: rect.left, y: rect.bottom + 4 });
                     }}
-                    className="flex h-5 w-5 items-center justify-center rounded-sm text-muted hover:bg-surface hover:text-text"
+                    className="flex h-5 w-5 items-center justify-center rounded-sm text-subtext hover:bg-hover-strong hover:text-text"
                   >
-                    <MoreHorizontal size={12} />
+                    <MoreHorizontal size={13} />
                   </button>
                 </div>
               </div>
 
               {expanded && (
-                <div className="mt-0.5 flex flex-col gap-0.5 ps-3">
-                  {members.map((item) => renderChatRow(item))}
+                <div className="mt-0.5 flex flex-col gap-0.5 ps-5.5">
+                  {members.map((item) => renderRow(item))}
                 </div>
               )}
             </div>
@@ -329,7 +338,7 @@ export function SideChatTabRail({
             }
           }}
         >
-          {ungroupedItems.map((item) => renderChatRow(item))}
+          {ungroupedItems.map((item) => renderRow(item))}
         </div>
       </div>
 
@@ -425,7 +434,7 @@ export function SideChatTabRail({
                   <Menu.Item
                     nativeButton
                     render={<MenuItem size="compact" danger className="data-highlighted:bg-surface" />}
-                    onClick={() => onClose(itemMenu.item.sessionId)}
+                    onClick={() => onCloseItem(itemMenu.item)}
                   >
                     {m.closable_tab_close_tab()}
                   </Menu.Item>

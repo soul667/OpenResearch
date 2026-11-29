@@ -2591,5 +2591,7 @@
   "sidebar_tab_group_new_chat": "New chat in group",
   "sidebar_tab_group_empty": "Drag chats here or use the menu to add",
   "settings_side_chat_rail_heading": "Side chat groups rail",
-  "settings_side_chat_rail_description": "Show a minimal vertical sidebar to organize side chats into collapsible groups."
+  "settings_side_chat_rail_description": "Show a minimal vertical sidebar to organize side chats into collapsible groups.",
+  "settings_side_chat_outputs_heading": "Include outputs in side chat folders",
+  "settings_side_chat_outputs_description": "Allow organizing open files, experiments, plans, and subagent outputs inside side chat folders."
 }

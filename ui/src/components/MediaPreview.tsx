@@ -3,8 +3,8 @@ import { ltr } from "../i18n";
 import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { FilePresentation } from "../api";
-import { ImageMenu, VideoMenu } from "./ImageMenu";
-import { PlaybackRatePill, usePlaybackRate } from "./InlineVideo";
+import { ImageMenu } from "./ImageMenu";
+import { activateVideo, PlaybackRatePill, releaseVideo, usePlaybackRate } from "./InlineVideo";
 import { MediaCopyButton, MediaDownloadButton, MediaToolbarSlot } from "./mediaToolbar";
 import { MediaUnavailable, mediaUnavailable } from "./MediaUnavailable";
 import { Spinner } from "./ui";
@@ -59,9 +59,13 @@ export function MediaPreview({
   const toolbarSlot = useContext(MediaToolbarSlot);
   const image = useRef<HTMLImageElement>(null);
   const video = useRef<HTMLVideoElement>(null);
-  const { rate, stepRate, syncRate } = usePlaybackRate(video);
+  const { rate, stepRate, syncRate, handleRateChange } = usePlaybackRate(video);
 
-  useEffect(() => setFailed(false), [kind, url]);
+  useEffect(() => {
+    setFailed(false);
+  }, [kind, url]);
+
+  useEffect(() => () => releaseVideo(video.current), [kind, url]);
 
   if ((kind === "video" || kind === "audio") && mediaUnavailable()) return <div>
     <MediaUnavailable /><DownloadFallback url={url} name={name} explain={false} />
@@ -92,34 +96,38 @@ export function MediaPreview({
   } else if (kind === "video") {
     preview = (
       <div className="flex min-h-0 flex-1 items-center justify-center p-6">
-        <VideoMenu src={url} name={name}>
-          <div
-            className="group/video relative flex max-h-full max-w-full items-center justify-center"
-            onKeyDown={(event) => {
-              if (event.key === "[") {
-                event.preventDefault();
-                stepRate(-1);
-              } else if (event.key === "]") {
-                event.preventDefault();
-                stepRate(1);
-              }
+        <div
+          className="group/video relative flex max-h-full max-w-full items-center justify-center"
+          onKeyDown={(event) => {
+            if (event.key === "[") {
+              event.preventDefault();
+              stepRate(-1);
+            } else if (event.key === "]") {
+              event.preventDefault();
+              stepRate(1);
+            }
+          }}
+        >
+          <video
+            ref={video}
+            className="max-h-full max-w-full rounded-sm border border-border"
+            controls
+            playsInline
+            preload="metadata"
+            src={url}
+            aria-label={name}
+            onLoadedMetadata={syncRate}
+            onRateChange={handleRateChange}
+            onPlay={() => {
+              activateVideo(video.current);
+              syncRate();
             }}
-          >
-            <video
-              ref={video}
-              className="max-h-full max-w-full rounded-sm border border-border"
-              controls
-              playsInline
-              preload="metadata"
-              src={url}
-              aria-label={name}
-              onLoadedMetadata={syncRate}
-              onPlay={syncRate}
-              onError={() => setFailed(true)}
-            />
-            <PlaybackRatePill rate={rate} onStep={stepRate} />
-          </div>
-        </VideoMenu>
+            onPause={() => releaseVideo(video.current)}
+            onEnded={() => releaseVideo(video.current)}
+            onError={() => setFailed(true)}
+          />
+          <PlaybackRatePill rate={rate} onStep={stepRate} />
+        </div>
       </div>
     );
   } else {

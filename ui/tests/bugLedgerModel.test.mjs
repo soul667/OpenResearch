@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  BUG_STATUSES, BUG_UNTAGGED, bugStatus, buildBugGroups, hasBugFilters, matchesBugFilters,
+  BUG_STATUSES, bugStatus, buildBugGroups, hasBugFilters, matchesBugFilters,
 } from "../src/notes/bugLedgerModel.ts";
 
 const issue = (id, parentId, extra = {}) => ({
@@ -89,10 +89,26 @@ test("tags OR within the category with an untagged choice", () => {
   assert.equal(matchesBugFilters(tagged, { tags: ["x", "z"] }), true);
   assert.equal(matchesBugFilters(other, { tags: ["x", "z"] }), true);
   assert.equal(matchesBugFilters(tagged, { tags: ["z"] }), false);
-  assert.equal(matchesBugFilters(plain, { tags: [BUG_UNTAGGED] }), true);
-  assert.equal(matchesBugFilters(tagged, { tags: [BUG_UNTAGGED] }), false);
-  assert.equal(matchesBugFilters(other, { tags: [BUG_UNTAGGED, "z"] }), true);
+  assert.equal(matchesBugFilters(plain, { tags: [null] }), true);
+  assert.equal(matchesBugFilters(tagged, { tags: [null] }), false);
+  assert.equal(matchesBugFilters(other, { tags: [null, "z"] }), true);
   assert.equal(matchesBugFilters(plain, { tags: ["x", "z"] }), false);
+});
+
+test("a real tag named untagged never collides with the no-tags sentinel", () => {
+  const literal = issue("a", null, { tags: ["untagged"] });
+  const plain = issue("b", null, { tags: [] });
+  // The real tag only matches when it is explicitly selected.
+  assert.equal(matchesBugFilters(literal, { tags: ["untagged"] }), true);
+  assert.equal(matchesBugFilters(literal, { tags: [null] }), false);
+  assert.equal(matchesBugFilters(plain, { tags: ["untagged"] }), false);
+  // The no-tags sentinel only matches genuinely tagless tasks.
+  assert.equal(matchesBugFilters(plain, { tags: [null] }), true);
+  assert.equal(matchesBugFilters(literal, { tags: [null] }), false);
+  // Mixed selection ORs the real tag with the sentinel.
+  assert.equal(matchesBugFilters(literal, { tags: [null, "untagged"] }), true);
+  assert.equal(matchesBugFilters(plain, { tags: [null, "untagged"] }), true);
+  assert.equal(matchesBugFilters(issue("c", null, { tags: ["z"] }), { tags: [null, "untagged"] }), false);
 });
 
 test("filters AND across status, priority and tag categories", () => {
@@ -137,5 +153,6 @@ test("hasBugFilters only reports active multiselect categories", () => {
   assert.equal(hasBugFilters({ statuses: [], priorities: [], tags: [] }), false);
   assert.equal(hasBugFilters({ statuses: ["进行中"] }), true);
   assert.equal(hasBugFilters({ tags: ["x"] }), true);
+  assert.equal(hasBugFilters({ tags: [null] }), true);
   assert.equal(hasBugFilters({ priorities: ["unset"] }), true);
 });

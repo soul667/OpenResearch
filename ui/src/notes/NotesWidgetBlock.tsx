@@ -20,7 +20,7 @@ import { copyToClipboard } from "../clipboard";
 import { MenuItem, showAlert } from "../components/ui";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { useWorkspace } from "../workspace";
-import { BUG_PRIORITIES, BUG_STATUSES, BUG_UNTAGGED, hasBugFilters, tagsFor, updateTaskProps, type UpdateTaskIssues, type BugFilters, type BugIssue } from "./bugLedgerModel";
+import { BUG_PRIORITIES, BUG_STATUSES, hasBugFilters, tagsFor, updateTaskProps, type UpdateTaskIssues, type BugFilters, type BugIssue } from "./bugLedgerModel";
 import { FolioCapsule, useCapsulePinActions } from "./FolioCapsule";
 import { NotesHostContext } from "./NotesContext";
 import { CapsuleIconButton, LatexFigureCaption, OpenBlockTabButton } from "./NotesUiPrimitives";
@@ -297,13 +297,13 @@ export const createWidgetBlock = createReactBlockSpec(
       const bugRequestCounter = useRef(0);
       const filters = useMemo<BugFilters>(() => ({
         ...bugFilters,
-        tags: bugFilters.tags?.filter((tag) => tag === BUG_UNTAGGED || bugTags.includes(tag)),
+        tags: bugFilters.tags?.filter((tag) => tag === null || bugTags.includes(tag)),
       }), [bugFilters, bugTags]);
       const bugFiltering = hasBugFilters(filters);
       const resetBugFilters = useCallback(() => setBugFilters({}), []);
-      const toggleBugFilter = useCallback((category: "statuses" | "priorities" | "tags", value: string) => {
+      const toggleBugFilter = useCallback((category: "statuses" | "priorities" | "tags", value: string | null) => {
         setBugFilters((current) => {
-          const values = (current[category] ?? []) as string[];
+          const values = (current[category] ?? []) as (string | null)[];
           const next = values.includes(value) ? values.filter((entry) => entry !== value) : [...values, value];
           return { ...current, [category]: next } as BugFilters;
         });
@@ -700,9 +700,9 @@ export const createWidgetBlock = createReactBlockSpec(
                             className="option-menu min-w-36 max-h-(--available-height) overflow-y-auto rounded-md border border-border bg-background p-1 shadow-menu outline-none"
                           >
                             {([
-                              { category: "statuses", title: "状态", allLabel: "全部状态", selected: (filters.statuses ?? []) as readonly string[], choices: BUG_STATUSES.map((status) => [status, status]), stored: (value: string) => value },
-                              { category: "priorities", title: "优先级", allLabel: "全部优先级", selected: (filters.priorities ?? []) as readonly string[], choices: [...BUG_PRIORITIES, ["unset", "未设置"]], stored: (value: string) => value },
-                              { category: "tags", title: "标签", allLabel: "全部标签", selected: (filters.tags ?? []) as readonly string[], choices: [...bugTags.map((tag) => ["tag:" + tag, tag]), ["untagged", "无标签"]], stored: (value: string) => value === "untagged" ? BUG_UNTAGGED : value.slice(4) },
+                              { category: "statuses", title: "状态", allLabel: "全部状态", selected: (filters.statuses ?? []) as readonly (string | null)[], choices: BUG_STATUSES.map((status) => [status, status]), stored: (value: string) => value },
+                              { category: "priorities", title: "优先级", allLabel: "全部优先级", selected: (filters.priorities ?? []) as readonly (string | null)[], choices: [...BUG_PRIORITIES, ["unset", "未设置"]], stored: (value: string) => value },
+                              { category: "tags", title: "标签", allLabel: "全部标签", selected: (filters.tags ?? []) as readonly (string | null)[], choices: [...bugTags.map((tag) => ["tag:" + tag, tag]), ["untagged", "无标签"]], stored: (value: string) => value === "untagged" ? null : value.slice(4) },
                             ] as const).map(({ category, title, allLabel, selected, choices, stored }) => (
                               <div key={category}>
                                 <div className="flex items-center justify-between gap-2 px-2 pt-1 text-xs text-muted">

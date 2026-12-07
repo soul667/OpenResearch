@@ -9,7 +9,7 @@ import { copyToClipboard } from "../clipboard";
 import { MenuItem } from "../components/ui";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import {
-  BUG_PRIORITIES, BUG_STATUSES, BUG_UNTAGGED, bugPriority, bugStatus, buildBugGroups, hasBugFilters, matchesBugFilters, tagsFor,
+  BUG_PRIORITIES, BUG_STATUSES, bugPriority, bugStatus, buildBugGroups, hasBugFilters, matchesBugFilters, tagsFor,
   type BugBranch, type BugFilters, type BugIssue, type BugPriority, type BugStatus,
 } from "./bugLedgerModel";
 import { useWorkspace } from "../workspace";
@@ -209,11 +209,16 @@ export default function BugLedgerPane({ data, editable, dark, filters, onResetFi
     const first = report?.split(/[。！？\n]/, 1)[0].trim() || report || "新分支";
     const chars = Array.from(first);
     const title = chars.length > 42 ? chars.slice(0, 42).join("") + "…" : first;
+    const selectedTags = (filters.tags ?? []).filter((tag): tag is string => tag !== null);
     const entry: BugIssue = {
       id, parentId: parent?.id ?? null, title, report, status: "待处理",
-      tags: (filters.tags?.length && !filters.tags.some((tag) => tag !== BUG_UNTAGGED))
-        ? [] // filtering by "无标签" only: keep the new task tagless so it stays visible
-        : [...new Set([...tagsFor(parent), ...(filters.tags ?? []).filter((tag) => tag !== BUG_UNTAGGED)])],
+      // Only a single selected tag is auto-applied; multiple tag filters and the 无标签
+      // sentinel are never stamped onto new tasks (无标签-only keeps them tagless so they stay visible).
+      tags: filters.tags?.length && selectedTags.length === 0
+        ? []
+        : selectedTags.length === 1
+          ? [...new Set([...tagsFor(parent), selectedTags[0]])]
+          : tagsFor(parent),
       createdAt: new Date().toISOString(),
       debug: Object.fromEntries(debugFields.map(([key]) => [key, ""])),
     };

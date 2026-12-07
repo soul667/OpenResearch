@@ -49,13 +49,16 @@ export function updateTaskProps(raw: string, update: UpdateTaskIssues): string {
 }
 
 export const BUG_UNSET_PRIORITY = "unset" as const;
-export const BUG_UNTAGGED = "untagged" as const;
 
-/** Multiselect filters: OR within each category, AND across categories. An empty/absent category constrains nothing, so unfiltered lists include archived tasks. */
+/**
+ * Multiselect filters: OR within each category, AND across categories. An empty/absent
+ * category constrains nothing, so unfiltered lists include archived tasks. In `tags`, a
+ * `null` entry is the 无标签 (no-tags) sentinel and never collides with real tag strings.
+ */
 export interface BugFilters {
   statuses?: BugStatus[];
   priorities?: (BugPriority | typeof BUG_UNSET_PRIORITY)[];
-  tags?: (string | typeof BUG_UNTAGGED)[];
+  tags?: (string | null)[];
 }
 
 export function tagsFor(issue?: BugIssue): string[] {
@@ -77,7 +80,7 @@ export function matchesBugFilters(issue: BugIssue, filters: BugFilters): boolean
   if (tags.length) {
     const issueTags = tagsFor(issue);
     const matched = issueTags.some((tag) => tags.includes(tag))
-      || (tags.includes(BUG_UNTAGGED) && issueTags.length === 0);
+      || (tags.includes(null) && issueTags.length === 0);
     if (!matched) return false;
   }
   return true;

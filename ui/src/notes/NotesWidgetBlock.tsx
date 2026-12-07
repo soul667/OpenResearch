@@ -645,6 +645,22 @@ export const createWidgetBlock = createReactBlockSpec(
           tabIndex={-1}
           draggable={false}
           onDragStart={(e) => e.preventDefault()}
+          onFocusCapture={(event) => {
+            if (!isBugList) return;
+            const view = props.editor.prosemirrorView;
+            const { selection } = view.state;
+            if (!("node" in selection) || !view.nodeDOM(selection.from)?.contains(event.target)) return;
+
+            // Entering a task editor should release the enclosing note's node selection.
+            // Setting the outer caret does not move DOM focus out of the task editor.
+            const { nextBlock, prevBlock } = props.editor.getTextCursorPosition();
+            const { nodes } = view.state.schema;
+            if (nextBlock && nodes[nextBlock.type]?.isTextblock) {
+              props.editor.setTextCursorPosition(nextBlock, "start");
+            } else if (prevBlock && nodes[prevBlock.type]?.isTextblock) {
+              props.editor.setTextCursorPosition(prevBlock, "end");
+            }
+          }}
           contentEditable={false}
           data-widget-component-id={entry.manifest.id}
           className={`orx-widget-block mx-0 w-full min-w-0 outline-none ${localCollapsed ? "my-0" : "my-1"} ${showCaption ? "orx-latex-fig" : ""}`}

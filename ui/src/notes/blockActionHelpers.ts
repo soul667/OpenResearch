@@ -1,3 +1,4 @@
+import type { BlockNoteEditor } from "@blocknote/core";
 import type { NoteBlockLike } from "./notesStore";
 
 export const INTERNAL_NOTE_LINK_PREFIX = "orx-note://";
@@ -422,4 +423,34 @@ export function buildBlockCopy2AiText(input: {
     `CLI: orx-note read ${deepRef} | orx-note edit ${deepRef} --text "..."`,
   ];
   return lines.join("\n");
+}
+
+const NOTE_CARD_NODE_VIEWS = ".node-widget, .node-chatEmbed, .node-mediaAsset, .node-paperCard, .node-webClip";
+
+interface CardSelectionEditor {
+  readonly prosemirrorView: BlockNoteEditor["prosemirrorView"];
+  getTextCursorPosition(): {
+    nextBlock?: { id: string; type: string };
+    prevBlock?: { id: string; type: string };
+  };
+  setTextCursorPosition(blockId: string, placement: "start" | "end"): void;
+}
+
+export function releaseNoteCardSelection(editor: CardSelectionEditor, target: EventTarget) {
+  const view = editor.prosemirrorView;
+  if (!view || !(target instanceof Node)) return;
+  const { selection } = view.state;
+  if (!("node" in selection)) return;
+  const selectedNode = view.nodeDOM(selection.from);
+  if (!(selectedNode instanceof Element) || !selectedNode.matches(NOTE_CARD_NODE_VIEWS) ||
+      !selectedNode.contains(target)) return;
+
+  // Move the outer selection without pulling DOM focus out of the card control.
+  const { nextBlock, prevBlock } = editor.getTextCursorPosition();
+  const { nodes } = view.state.schema;
+  if (nextBlock && nodes[nextBlock.type]?.isTextblock) {
+    editor.setTextCursorPosition(nextBlock.id, "start");
+  } else if (prevBlock && nodes[prevBlock.type]?.isTextblock) {
+    editor.setTextCursorPosition(prevBlock.id, "end");
+  }
 }

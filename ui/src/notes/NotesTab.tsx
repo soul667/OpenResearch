@@ -69,6 +69,7 @@ import {
   findBlockInTree,
   parseComponentLink,
   parseInternalNoteLink,
+  releaseNoteCardSelection,
 } from "./blockActionHelpers";
 import { updateTaskProps, type UpdateTaskIssues } from "./bugLedgerModel";
 import { applyBlockHierarchyAction } from "./blockHierarchyHelpers";
@@ -2963,6 +2964,7 @@ function NoteEditorCanvas({
               ref={editorContainerRef}
               spellCheck={false}
               className="orx-notes-editor relative"
+              onFocusCapture={(event) => releaseNoteCardSelection(editor, event.target)}
               onPasteCapture={(event) => {
                 if (note.locked) return;
                 const target = event.target as HTMLElement | null;
@@ -3764,6 +3766,7 @@ function NoteBlockPane({
   return (
     <div
       className="orx-notes-editor orx-note-content pt-2"
+      onFocusCapture={(event) => releaseNoteCardSelection(editor, event.target)}
       onClickCapture={(event) => {
         const anchor = (event.target as HTMLElement | null)?.closest<HTMLAnchorElement>("a[href]");
         const href = anchor?.getAttribute("href") ?? "";

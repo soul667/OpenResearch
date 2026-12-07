@@ -557,7 +557,7 @@ textarea.orx-ghost-input:focus,
    hairline instead: a stray selection is no longer loud, but you can still see which block
    Backspace would remove. (The blue drop-target highlight is a separate rule and stays.) */
 .orx-notes-editor .bn-block-content[data-content-type="widget"].ProseMirror-selectednode > :after,
-.orx-notes-editor .node-widget.ProseMirror-selectednode > .bn-block-content > .orx-widget-block[data-widget-component-id="bug-ledger"]::after,
+.orx-notes-editor :is(.node-widget, .node-chatEmbed, .node-mediaAsset, .node-paperCard, .node-webClip).ProseMirror-selectednode > .bn-block-content > ::after,
 .orx-notes-editor .bn-block-content[data-content-type="chatEmbed"].ProseMirror-selectednode > :after,
 .orx-notes-editor .bn-block-content[data-content-type="paperCard"].ProseMirror-selectednode > :after,
 .orx-notes-editor .bn-block-content[data-content-type="webClip"].ProseMirror-selectednode > :after,

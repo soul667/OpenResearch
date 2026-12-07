@@ -14,6 +14,7 @@ import {
 } from "./bugLedgerModel";
 import { useWorkspace } from "../workspace";
 import { CapsuleIconButton, ConfirmDeleteButton } from "./NotesUiPrimitives";
+import { releaseNoteCardSelection } from "./blockActionHelpers";
 import { notesSchema } from "./notesBlocks";
 import { uploadNoteMediaFile, type NoteBlockLike } from "./notesStore";
 
@@ -115,7 +116,11 @@ function IssueEditor({ issue, editable, dark, onSave }: {
   }, [body, editor]);
 
   return (
-    <div className="orx-notes-editor orx-note-content min-w-0 flex-1 [&_.bn-editor]:px-3.5 [&_.bn-editor]:pt-2" data-bug-note-editor>
+    <div
+      className="orx-notes-editor orx-note-content min-w-0 flex-1 [&_.bn-editor]:px-3.5 [&_.bn-editor]:pt-2"
+      data-bug-note-editor
+      onFocusCapture={(event) => releaseNoteCardSelection(editor, event.target)}
+    >
       <BlockNoteView
         editor={editor}
         editable={editable}

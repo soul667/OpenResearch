@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BUG_STATUSES, bugStatus, buildBugGroups } from "../src/notes/bugLedgerModel.ts";
+import {
+  BUG_STATUSES, BUG_UNTAGGED, bugStatus, buildBugGroups, hasBugFilters, matchesBugFilters,
+} from "../src/notes/bugLedgerModel.ts";
 
 const issue = (id, parentId, extra = {}) => ({
   id,
@@ -36,38 +38,104 @@ test("statuses are the Notion-style tags and unknown values default to todo", ()
   assert.equal(bugStatus({ id: "c", title: "c" }), "待处理");
 });
 
-test("a task in progress counts as open and not fixed", () => {
-  const issues = [issue("root", null), issue("a", "root", { status: "进行中" })];
-  const open = buildBugGroups(issues, { status: "open" });
-  assert.equal(open.groups[0].fixed, 0);
-  assert.equal(open.groups[0].matches.has("a"), true);
-  const fixed = buildBugGroups(issues, { status: "fixed" });
-  assert.equal(fixed.groups.length, 0);
-});
-
-test("archived tasks stay out of the default list and appear only under the archived filter", () => {
+test("archived tasks are visible by default and archived is an ordinary status filter", () => {
   const issues = [
     issue("root", null),
     issue("a", "root", { status: "已归档" }),
     issue("b", "root", { status: "已修复" }),
+    issue("c", "root", { status: "进行中" }),
   ];
   const def = buildBugGroups(issues, {});
-  assert.equal(def.groups[0].matches.has("a"), false);
+  assert.equal(def.groups[0].matches.has("a"), true);
   assert.equal(def.groups[0].matches.has("b"), true);
-  const archived = buildBugGroups(issues, { status: "archived" });
+  assert.equal(def.groups[0].matches.has("c"), true);
+
+  const archived = buildBugGroups(issues, { statuses: ["已归档"] });
   assert.equal(archived.groups[0].matches.has("a"), true);
   assert.equal(archived.groups[0].matches.has("b"), false);
+  assert.equal(archived.groups[0].matches.has("c"), false);
+
+  const openTasks = [issue("root", null), issue("a", "root", { status: "已归档" }), issue("c", "root", { status: "进行中" })];
+  const open = buildBugGroups(openTasks, { statuses: ["待处理", "进行中"] });
+  assert.equal(open.groups[0].fixed, 0);
+  assert.equal(open.groups[0].matches.has("a"), false);
+  assert.equal(open.groups[0].matches.has("c"), true);
 });
 
-test("tag, status and priority filters compose", () => {
+test("statuses OR within the category", () => {
+  const a = issue("a", null, { status: "待处理" });
+  const b = issue("b", null, { status: "进行中" });
+  const c = issue("c", null, { status: "已修复" });
+  assert.equal(matchesBugFilters(a, { statuses: ["待处理", "进行中"] }), true);
+  assert.equal(matchesBugFilters(b, { statuses: ["待处理", "进行中"] }), true);
+  assert.equal(matchesBugFilters(c, { statuses: ["待处理", "进行中"] }), false);
+});
+
+test("priorities OR within the category with an unset choice", () => {
+  const high = issue("a", null, { priority: "high" });
+  const low = issue("b", null, { priority: "low" });
+  const plain = issue("c", null);
+  assert.equal(matchesBugFilters(high, { priorities: ["high", "low"] }), true);
+  assert.equal(matchesBugFilters(low, { priorities: ["high", "low"] }), true);
+  assert.equal(matchesBugFilters(plain, { priorities: ["high", "low"] }), false);
+  assert.equal(matchesBugFilters(plain, { priorities: ["unset"] }), true);
+  assert.equal(matchesBugFilters(high, { priorities: ["unset"] }), false);
+});
+
+test("tags OR within the category with an untagged choice", () => {
+  const tagged = issue("a", null, { tags: ["x", "y"] });
+  const other = issue("b", null, { tags: ["z"] });
+  const plain = issue("c", null, { tags: [] });
+  assert.equal(matchesBugFilters(tagged, { tags: ["x", "z"] }), true);
+  assert.equal(matchesBugFilters(other, { tags: ["x", "z"] }), true);
+  assert.equal(matchesBugFilters(tagged, { tags: ["z"] }), false);
+  assert.equal(matchesBugFilters(plain, { tags: [BUG_UNTAGGED] }), true);
+  assert.equal(matchesBugFilters(tagged, { tags: [BUG_UNTAGGED] }), false);
+  assert.equal(matchesBugFilters(other, { tags: [BUG_UNTAGGED, "z"] }), true);
+  assert.equal(matchesBugFilters(plain, { tags: ["x", "z"] }), false);
+});
+
+test("filters AND across status, priority and tag categories", () => {
   const issues = [
     issue("root", null, { tags: ["x"], priority: "high" }),
     issue("a", "root", { tags: ["x"] }),
     issue("b", "root", { status: "已修复", priority: "low" }),
+    issue("c", "root", { status: "已归档", tags: ["x"], priority: "high" }),
   ];
-  const { groups } = buildBugGroups(issues, { tag: "x", priority: "high" });
+  const { groups } = buildBugGroups(issues, { statuses: ["待处理", "已归档"], tags: ["x"], priorities: ["high"] });
   assert.equal(groups.length, 1);
   assert.equal(groups[0].matches.has("root"), true);
   assert.equal(groups[0].matches.has("a"), false);
   assert.equal(groups[0].matches.has("b"), false);
+  assert.equal(groups[0].matches.has("c"), true);
+});
+
+test("a selected status hides a task outside it but keeps parent visibility for matching children", () => {
+  const issues = [
+    issue("root", null, { status: "已归档" }),
+    issue("a", "root", { status: "待处理" }),
+  ];
+  const { groups } = buildBugGroups(issues, { statuses: ["待处理"] });
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].matches.has("root"), false);
+  assert.equal(groups[0].matches.has("a"), true);
+  assert.equal(groups[0].visible.has("root"), true);
+  assert.equal(groups[0].visible.has("a"), true);
+});
+
+test("stored statuses are preserved verbatim and unknown statuses default to 待处理", () => {
+  const kept = issue("a", null, { status: "已归档" });
+  assert.equal(matchesBugFilters(kept, { statuses: ["已归档"] }), true);
+  assert.equal(matchesBugFilters(kept, {}), true);
+  const unknown = issue("b", null, { status: "已取消" });
+  assert.equal(matchesBugFilters(unknown, { statuses: ["待处理"] }), true);
+  assert.equal(matchesBugFilters(unknown, { statuses: ["已归档"] }), false);
+});
+
+test("hasBugFilters only reports active multiselect categories", () => {
+  assert.equal(hasBugFilters({}), false);
+  assert.equal(hasBugFilters({ statuses: [], priorities: [], tags: [] }), false);
+  assert.equal(hasBugFilters({ statuses: ["进行中"] }), true);
+  assert.equal(hasBugFilters({ tags: ["x"] }), true);
+  assert.equal(hasBugFilters({ priorities: ["unset"] }), true);
 });

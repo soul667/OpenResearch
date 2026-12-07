@@ -48,10 +48,14 @@ export function updateTaskProps(raw: string, update: UpdateTaskIssues): string {
   return JSON.stringify({ ...data, issues: update(issues) });
 }
 
+export const BUG_UNSET_PRIORITY = "unset" as const;
+export const BUG_UNTAGGED = "untagged" as const;
+
+/** Multiselect filters: OR within each category, AND across categories. An empty/absent category constrains nothing, so unfiltered lists include archived tasks. */
 export interface BugFilters {
-  tag?: string | null;
-  status?: "open" | "fixed" | "archived";
-  priority?: BugPriority | null;
+  statuses?: BugStatus[];
+  priorities?: (BugPriority | typeof BUG_UNSET_PRIORITY)[];
+  tags?: (string | typeof BUG_UNTAGGED)[];
 }
 
 export function tagsFor(issue?: BugIssue): string[] {
@@ -65,19 +69,22 @@ export function bugPriority(issue: BugIssue): BugPriority | undefined {
 }
 
 export function matchesBugFilters(issue: BugIssue, filters: BugFilters): boolean {
-  const tags = tagsFor(issue);
-  if (filters.tag === null && tags.length) return false;
-  if (typeof filters.tag === "string" && !tags.includes(filters.tag)) return false;
-  const priority = bugPriority(issue);
-  if (filters.priority === null && priority) return false;
-  if (filters.priority && filters.priority !== priority) return false;
-  if (filters.status === "archived") return issue.status === "已归档";
-  if (issue.status === "已归档") return false; // archived stays out of the default and open/fixed views
-  return !filters.status || (issue.status === "已修复") === (filters.status === "fixed");
+  const statuses = filters.statuses ?? [];
+  if (statuses.length && !statuses.includes(bugStatus(issue))) return false;
+  const priorities = filters.priorities ?? [];
+  if (priorities.length && !priorities.includes(bugPriority(issue) ?? BUG_UNSET_PRIORITY)) return false;
+  const tags = filters.tags ?? [];
+  if (tags.length) {
+    const issueTags = tagsFor(issue);
+    const matched = issueTags.some((tag) => tags.includes(tag))
+      || (tags.includes(BUG_UNTAGGED) && issueTags.length === 0);
+    if (!matched) return false;
+  }
+  return true;
 }
 
 export function hasBugFilters(filters: BugFilters): boolean {
-  return filters.tag !== undefined || filters.status !== undefined || filters.priority !== undefined;
+  return Boolean(filters.statuses?.length || filters.priorities?.length || filters.tags?.length);
 }
 
 function rank(issue: BugIssue) {

@@ -9,7 +9,7 @@ import { copyToClipboard } from "../clipboard";
 import { MenuItem } from "../components/ui";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import {
-  BUG_PRIORITIES, BUG_STATUSES, bugPriority, bugStatus, buildBugGroups, hasBugFilters, matchesBugFilters, tagsFor,
+  BUG_PRIORITIES, BUG_STATUSES, BUG_UNTAGGED, bugPriority, bugStatus, buildBugGroups, hasBugFilters, matchesBugFilters, tagsFor,
   type BugBranch, type BugFilters, type BugIssue, type BugPriority, type BugStatus,
 } from "./bugLedgerModel";
 import { useWorkspace } from "../workspace";
@@ -211,7 +211,9 @@ export default function BugLedgerPane({ data, editable, dark, filters, onResetFi
     const title = chars.length > 42 ? chars.slice(0, 42).join("") + "…" : first;
     const entry: BugIssue = {
       id, parentId: parent?.id ?? null, title, report, status: "待处理",
-      tags: filters.tag === null ? [] : [...new Set([...tagsFor(parent), ...(filters.tag ? [filters.tag] : [])])],
+      tags: (filters.tags?.length && !filters.tags.some((tag) => tag !== BUG_UNTAGGED))
+        ? [] // filtering by "无标签" only: keep the new task tagless so it stays visible
+        : [...new Set([...tagsFor(parent), ...(filters.tags ?? []).filter((tag) => tag !== BUG_UNTAGGED)])],
       createdAt: new Date().toISOString(),
       debug: Object.fromEntries(debugFields.map(([key]) => [key, ""])),
     };

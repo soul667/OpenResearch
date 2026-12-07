@@ -20,7 +20,7 @@ import { copyToClipboard } from "../clipboard";
 import { MenuItem, showAlert } from "../components/ui";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { useWorkspace } from "../workspace";
-import { BUG_PRIORITIES, hasBugFilters, tagsFor, updateTaskProps, type UpdateTaskIssues, type BugFilters, type BugIssue, type BugPriority } from "./bugLedgerModel";
+import { BUG_PRIORITIES, BUG_STATUSES, BUG_UNTAGGED, hasBugFilters, tagsFor, updateTaskProps, type UpdateTaskIssues, type BugFilters, type BugIssue } from "./bugLedgerModel";
 import { FolioCapsule, useCapsulePinActions } from "./FolioCapsule";
 import { NotesHostContext } from "./NotesContext";
 import { CapsuleIconButton, LatexFigureCaption, OpenBlockTabButton } from "./NotesUiPrimitives";
@@ -295,11 +295,19 @@ export const createWidgetBlock = createReactBlockSpec(
       const [bugFilters, setBugFilters] = useState<BugFilters>({});
       const [bugCreateRequest, setBugCreateRequest] = useState<number | null>(null);
       const bugRequestCounter = useRef(0);
-      const filters = typeof bugFilters.tag === "string" && !bugTags.includes(bugFilters.tag)
-        ? { ...bugFilters, tag: undefined }
-        : bugFilters;
+      const filters = useMemo<BugFilters>(() => ({
+        ...bugFilters,
+        tags: bugFilters.tags?.filter((tag) => tag === BUG_UNTAGGED || bugTags.includes(tag)),
+      }), [bugFilters, bugTags]);
       const bugFiltering = hasBugFilters(filters);
       const resetBugFilters = useCallback(() => setBugFilters({}), []);
+      const toggleBugFilter = useCallback((category: "statuses" | "priorities" | "tags", value: string) => {
+        setBugFilters((current) => {
+          const values = (current[category] ?? []) as string[];
+          const next = values.includes(value) ? values.filter((entry) => entry !== value) : [...values, value];
+          return { ...current, [category]: next } as BugFilters;
+        });
+      }, []);
       const consumeBugCreateRequest = useCallback((id: number) => {
         setBugCreateRequest((request) => request === id ? null : request);
       }, []);
@@ -692,24 +700,34 @@ export const createWidgetBlock = createReactBlockSpec(
                             className="option-menu min-w-36 max-h-(--available-height) overflow-y-auto rounded-md border border-border bg-background p-1 shadow-menu outline-none"
                           >
                             {([
-                              { title: "状态", value: filters.status ?? "", choices: [["", "全部状态"], ["open", "未修复"], ["fixed", "已修复"], ["archived", "已归档"]], change: (value: string) => setBugFilters((current) => ({ ...current, status: (value || undefined) as BugFilters["status"] })) },
-                              { title: "优先级", value: filters.priority === null ? "unset" : filters.priority ?? "", choices: [["", "全部优先级"], ...BUG_PRIORITIES, ["unset", "未设置"]], change: (value: string) => setBugFilters((current) => ({ ...current, priority: value === "unset" ? null : (value || undefined) as BugPriority | undefined })) },
-                              { title: "标签", value: filters.tag === null ? "untagged" : filters.tag === undefined ? "" : "tag:" + filters.tag, choices: [["", "全部标签"], ...bugTags.map((tag) => ["tag:" + tag, tag]), ["untagged", "无标签"]], change: (value: string) => setBugFilters((current) => ({ ...current, tag: value === "untagged" ? null : value ? value.slice(4) : undefined })) },
-                            ] as const).map(({title, value, choices, change}) => (
-                              <Menu.RadioGroup key={title} value={value} onValueChange={(selected) => {
-                                change(selected);
-                                if (localCollapsed) toggleCollapsed();
-                              }}>
-                                <div className="px-2 pt-1 text-xs text-muted">{title}</div>
+                              { category: "statuses", title: "状态", allLabel: "全部状态", selected: (filters.statuses ?? []) as readonly string[], choices: BUG_STATUSES.map((status) => [status, status]), stored: (value: string) => value },
+                              { category: "priorities", title: "优先级", allLabel: "全部优先级", selected: (filters.priorities ?? []) as readonly string[], choices: [...BUG_PRIORITIES, ["unset", "未设置"]], stored: (value: string) => value },
+                              { category: "tags", title: "标签", allLabel: "全部标签", selected: (filters.tags ?? []) as readonly string[], choices: [...bugTags.map((tag) => ["tag:" + tag, tag]), ["untagged", "无标签"]], stored: (value: string) => value === "untagged" ? BUG_UNTAGGED : value.slice(4) },
+                            ] as const).map(({ category, title, allLabel, selected, choices, stored }) => (
+                              <div key={category}>
+                                <div className="flex items-center justify-between gap-2 px-2 pt-1 text-xs text-muted">
+                                  <span>{title}</span>
+                                  <Menu.Item nativeButton render={<MenuItem size="compact" active={!selected.length} className="h-5 px-1 text-xs" />}
+                                    onClick={() => setBugFilters((current) => ({ ...current, [category]: [] }))}>
+                                    {allLabel}
+                                  </Menu.Item>
+                                </div>
                                 {choices.map(([key, label]) => (
-                                  <Menu.RadioItem key={key} value={key} closeOnClick nativeButton
+                                  <Menu.CheckboxItem
+                                    key={key}
+                                    checked={selected.includes(stored(key))}
+                                    onCheckedChange={() => {
+                                      toggleBugFilter(category, stored(key));
+                                      if (localCollapsed) toggleCollapsed();
+                                    }}
+                                    nativeButton
                                     render={<MenuItem size="compact" className="justify-between gap-3 data-highlighted:bg-surface" />}
                                   >
                                     <span className="truncate">{label}</span>
-                                    <Menu.RadioItemIndicator className="shrink-0"><Check size={13} /></Menu.RadioItemIndicator>
-                                  </Menu.RadioItem>
+                                    <Menu.CheckboxItemIndicator className="shrink-0"><Check size={13} /></Menu.CheckboxItemIndicator>
+                                  </Menu.CheckboxItem>
                                 ))}
-                              </Menu.RadioGroup>
+                              </div>
                             ))}
                             {bugFiltering && (
                               <Menu.Item nativeButton render={<MenuItem size="compact" />} onClick={resetBugFilters}>清除筛选</Menu.Item>

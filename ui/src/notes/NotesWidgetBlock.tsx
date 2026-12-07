@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createReactBlockSpec } from "@blocknote/react";
 import { Menu } from "@base-ui/react/menu";
 import {
@@ -34,6 +34,69 @@ import {
 } from "./widgetTypes";
 
 const LazyBugLedgerPane = lazy(() => import("./BugLedgerPane"));
+
+const BUG_FILTERS_CHANGED = "orx:notes-bug-filters-changed";
+const transientBugFilters = new Map<string, string>();
+
+function readBugFilters(key: string): string {
+  if (typeof window === "undefined") return "{}";
+  try {
+    return transientBugFilters.get(key) ?? window.localStorage.getItem(key) ?? "{}";
+  } catch {
+    return transientBugFilters.get(key) ?? "{}";
+  }
+}
+
+function parseBugFilters(raw: string): BugFilters {
+  try {
+    const stored = JSON.parse(raw) as Partial<Record<keyof BugFilters, unknown>> | null;
+    return {
+      statuses: Array.isArray(stored?.statuses) ? stored.statuses : undefined,
+      priorities: Array.isArray(stored?.priorities) ? stored.priorities : undefined,
+      tags: Array.isArray(stored?.tags) ? stored.tags : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+function useBugFilters(key: string | null) {
+  const getSnapshot = useCallback(() => key ? readBugFilters(key) : "{}", [key]);
+  const subscribe = useCallback((notify: () => void) => {
+    if (!key) return () => {};
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === key || event.key === null) {
+        transientBugFilters.delete(key);
+        notify();
+      }
+    };
+    const onChange = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === key) notify();
+    };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener(BUG_FILTERS_CHANGED, onChange);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener(BUG_FILTERS_CHANGED, onChange);
+    };
+  }, [key]);
+  const raw = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const filters = useMemo(() => parseBugFilters(raw), [raw]);
+  const setFilters = useCallback((update: (current: BugFilters) => BugFilters) => {
+    if (!key) return;
+    const next = update(parseBugFilters(readBugFilters(key)));
+    const serialized = hasBugFilters(next) ? JSON.stringify(next) : "{}";
+    try {
+      if (serialized === "{}") window.localStorage.removeItem(key);
+      else window.localStorage.setItem(key, serialized);
+      transientBugFilters.delete(key);
+    } catch {
+      transientBugFilters.set(key, serialized);
+    }
+    window.dispatchEvent(new CustomEvent(BUG_FILTERS_CHANGED, { detail: key }));
+  }, [key]);
+  return [filters, setFilters] as const;
+}
 
 function resolveNotesTheme(hostEl: HTMLElement | null): { dark: boolean; vars: Record<string, string> } {
   if (typeof window === "undefined" || typeof document === "undefined") {
@@ -292,7 +355,10 @@ export const createWidgetBlock = createReactBlockSpec(
         if (!isBugList || !Array.isArray(parsedProps.issues)) return [];
         return [...new Set((parsedProps.issues as BugIssue[]).flatMap(tagsFor))].sort((a, b) => a.localeCompare(b));
       }, [isBugList, parsedProps.issues]);
-      const [bugFilters, setBugFilters] = useState<BugFilters>({});
+      const bugFilterKey = isBugList
+        ? `orx:notes-bug-filters:${JSON.stringify([host.currentNoteId ?? null, props.block.id])}`
+        : null;
+      const [bugFilters, setBugFilters] = useBugFilters(bugFilterKey);
       const [bugCreateRequest, setBugCreateRequest] = useState<number | null>(null);
       const bugRequestCounter = useRef(0);
       const filters = useMemo<BugFilters>(() => ({
@@ -300,14 +366,14 @@ export const createWidgetBlock = createReactBlockSpec(
         tags: bugFilters.tags?.filter((tag) => tag === null || bugTags.includes(tag)),
       }), [bugFilters, bugTags]);
       const bugFiltering = hasBugFilters(filters);
-      const resetBugFilters = useCallback(() => setBugFilters({}), []);
+      const resetBugFilters = useCallback(() => setBugFilters(() => ({})), [setBugFilters]);
       const toggleBugFilter = useCallback((category: "statuses" | "priorities" | "tags", value: string | null) => {
         setBugFilters((current) => {
           const values = (current[category] ?? []) as (string | null)[];
           const next = values.includes(value) ? values.filter((entry) => entry !== value) : [...values, value];
           return { ...current, [category]: next } as BugFilters;
         });
-      }, []);
+      }, [setBugFilters]);
       const consumeBugCreateRequest = useCallback((id: number) => {
         setBugCreateRequest((request) => request === id ? null : request);
       }, []);

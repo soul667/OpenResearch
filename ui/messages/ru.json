@@ -40,6 +40,7 @@
   "artifacts_tab_open_raw_in_new_tab": "Открыть исходник в новой вкладке",
   "artifacts_tab_this_is_the_project_s_durable_output_space": "Это постоянное хранилище результатов проекта: отчёты, графики, изображения, CSV, PDF и другие исследовательские артефакты. Попросите агента подготовить отчёт или добавьте свои файлы.",
   "file_tree_delete_confirm": "Удалить «{path}»? Это действие нельзя отменить.",
+  "notes_collect_media": "Добавить в медиатеку",
   "file_tree_duplicate": "Дублировать",
   "file_tree_file_actions": "Действия с файлом {path}",
   "file_tree_open": "Открыть",

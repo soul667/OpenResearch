@@ -40,6 +40,7 @@
   "artifacts_tab_open_raw_in_new_tab": "Ham dosyayı yeni sekmede aç",
   "artifacts_tab_this_is_the_project_s_durable_output_space": "Burası projenin raporlar, şekiller, görseller, CSV'ler, PDF'ler ve diğer araştırma çıktıları için kalıcı çıktı alanıdır. Ajandan bir yazı hazırlamasını isteyin veya kendi dosyalarınızı ekleyin.",
   "file_tree_delete_confirm": "{path} silinsin mi? Bu işlem geri alınamaz.",
+  "notes_collect_media": "Medya kitaplığına ekle",
   "file_tree_duplicate": "Çoğalt",
   "file_tree_file_actions": "{path} için dosya işlemleri",
   "file_tree_open": "Aç",

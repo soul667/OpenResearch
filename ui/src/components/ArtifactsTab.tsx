@@ -39,6 +39,7 @@ import { mdCodeComponents, remarkMathOptions, stableComponents } from "./Md";
 import { ImageMenu, VideoMenu } from "./ImageMenu";
 import { InlineVideo } from "./InlineVideo";
 import { matchPluginViewer, PluginViewerFrame } from "./PluginViewerFrame";
+import { collectMediaWithFeedback } from "../notes/mediaCollect";
 import { fileNameOf } from "../download";
 import { filterArtifactEntries, sortArtifactEntries, type ArtifactOrder } from "./artifactTreeModel";
 import { OptionPicker } from "./ModelPicker";
@@ -591,7 +592,7 @@ export function ArtifactsTab({
   const { showConfirmDialog } = useWorkspace().dialogs;
 
   const workspace = useWorkspace();
-  const { revealArtifactInManager } = workspace.api;
+  const { artifactUrl, revealArtifactInManager } = workspace.api;
 
   const runtime = useRuntime();
   const storageProjectId = runtime.kind === "ssh" ? `${encodeURIComponent(runtime.session.host)}:${project.id}` : project.id;
@@ -734,6 +735,8 @@ export function ArtifactsTab({
     />
   );
   const selectedEntry = selected ? findArtifactEntry(artifacts.entries, selected) : null;
+  const menuEntry = contextMenu ? findArtifactEntry(artifacts.entries, contextMenu.path) : null;
+  const menuKind = menuEntry?.presentation;
 
   if (artifacts.entries.length === 0) {
     return (
@@ -846,6 +849,9 @@ export function ArtifactsTab({
         <FileContextMenu
           target={contextMenu}
           onOpen={() => onOpenFile(contextMenu.path)}
+          onCollect={menuEntry && !menuEntry.isDir && (menuKind === "image" || menuKind === "video")
+            ? () => void collectMediaWithFeedback(menuKind, artifactUrl(project.id, menuEntry.path), menuEntry.name)
+            : undefined}
           onReveal={remote ? undefined : () => void reveal(contextMenu.path)}
           onRename={canRenameFile(contextMenu.path) ? () => setRenamingPath(contextMenu.path) : undefined}
           onDuplicate={() => manage(contextMenu.path, { action: "duplicate" })}

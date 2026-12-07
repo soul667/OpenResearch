@@ -9,6 +9,7 @@
     "build": "pnpm lint:i18n && paraglide-js compile --silent --emit-ts-declarations && pnpm typecheck && vite build",
     "routes:generate": "tsr generate",
     "typecheck": "pnpm routes:generate && tsc --noEmit",
+    "typecheck:fast": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/tsc-fast.tsbuildinfo",
     "lint:i18n": "node scripts/check-i18n.mjs",
     "lint:styles": "node scripts/check-styles.mjs",
     "test": "paraglide-js compile --silent --outdir node_modules/.cache/paraglide && node --import ./tests/register.mjs --test tests/*.test.mjs",
@@ -17,6 +18,9 @@
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
+    "@blocknote/core": "^0.57.0",
+    "@blocknote/react": "^0.57.0",
+    "@blocknote/shadcn": "^0.57.0",
     "@clo/react-markdown": "jsr:1.1.1",
     "@clo/react-mutation": "jsr:4.0.0",
     "@codemirror/commands": "^6.11.1",
@@ -57,6 +61,7 @@
     "unified": "11.0.5"
   },
   "devDependencies": {
+    "@automerge/automerge": "3.5.0",
     "@happy-dom/global-registrator": "21.0.4",
     "@tailwindcss/vite": "4.3.3",
     "@tanstack/react-query-devtools": "^5.102.0",

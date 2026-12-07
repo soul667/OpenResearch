@@ -2,6 +2,7 @@ import { ContextMenu } from "@base-ui/react/context-menu";
 import { useContext, useRef, type ReactElement } from "react";
 import { copyImageToClipboard } from "../clipboard";
 import { downloadUrl } from "../download";
+import { collectMediaWithFeedback } from "../notes/mediaCollect";
 import { m } from "../paraglide/messages.js";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { MenuItem, MENU_POPUP, openContextMenuFromKeyboard } from "./ui/MenuItem";
@@ -29,6 +30,10 @@ export function ImageMenu({ src, name, children }: { src: string; name: string; 
             }}>{m.image_copy()}</ContextMenu.Item>
             <ContextMenu.Item nativeButton render={<MenuItem size="compact" className="data-highlighted:bg-surface" />}
               onClick={() => downloadUrl(name, src)}>{m.image_save()}</ContextMenu.Item>
+            <ContextMenu.Item nativeButton render={<MenuItem size="compact" className="data-highlighted:bg-surface" />}
+              onClick={() => void collectMediaWithFeedback("image", src, name, "inbox")}>收藏到「素材库」笔记</ContextMenu.Item>
+            <ContextMenu.Item nativeButton render={<MenuItem size="compact" className="data-highlighted:bg-surface" />}
+              onClick={() => void collectMediaWithFeedback("image", src, name, "active")}>插入到当前笔记</ContextMenu.Item>
           </ContextMenu.Popup>
         </ContextMenu.Positioner>
       </ContextMenu.Portal>
@@ -50,6 +55,10 @@ export function VideoMenu({ src, name, children }: { src: string; name: string; 
             onContextMenu={(event) => event.preventDefault()}>
             <ContextMenu.Item nativeButton render={<MenuItem size="compact" className="data-highlighted:bg-surface" />}
               onClick={() => downloadUrl(name, src)}>{m.video_save()}</ContextMenu.Item>
+            <ContextMenu.Item nativeButton render={<MenuItem size="compact" className="data-highlighted:bg-surface" />}
+              onClick={() => void collectMediaWithFeedback("video", src, name, "inbox")}>收藏到「素材库」笔记</ContextMenu.Item>
+            <ContextMenu.Item nativeButton render={<MenuItem size="compact" className="data-highlighted:bg-surface" />}
+              onClick={() => void collectMediaWithFeedback("video", src, name, "active")}>插入到当前笔记</ContextMenu.Item>
           </ContextMenu.Popup>
         </ContextMenu.Positioner>
       </ContextMenu.Portal>

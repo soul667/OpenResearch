@@ -40,6 +40,7 @@
   "artifacts_tab_open_raw_in_new_tab": "Mở raw trong tab mới",
   "artifacts_tab_this_is_the_project_s_durable_output_space": "Đây là không gian lưu trữ tệp đầu ra lâu dài của dự án dành cho báo cáo, biểu đồ, hình ảnh, CSV, PDF và các kết quả nghiên cứu khác. Yêu cầu agent viết báo cáo hoặc tự thêm tệp của bạn.",
   "file_tree_delete_confirm": "Xóa “{path}”? Không thể hoàn tác thao tác này.",
+  "notes_collect_media": "Thêm vào thư viện nội dung",
   "file_tree_duplicate": "Nhân bản",
   "file_tree_file_actions": "Hành động tệp cho {path}",
   "file_tree_open": "Mở",

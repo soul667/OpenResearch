@@ -1,10 +1,11 @@
-import { Copy, Download, Minus, Plus, X } from "lucide-react";
+import { BookmarkPlus, Copy, Download, Minus, Plus, X } from "lucide-react";
 import { useContext, useEffect, useRef, useState } from "react";
 import { copyImageToClipboard } from "../clipboard";
 import { imageWheelZoom } from "../imageZoom";
 import { m } from "../paraglide/messages.js";
 import { ImageCarouselContext } from "./ImageCarousel";
 import { ImageMenu } from "./ImageMenu";
+import { collectMediaWithFeedback } from "../notes/mediaCollect";
 import { Button, Dialog, DialogContent, IconButton, IconButtonLink, Tooltip } from "./ui";
 
 export function ImageModal({ src, alt, name, onClose, onError }: {
@@ -52,6 +53,10 @@ export function ImageModal({ src, alt, name, onClose, onError }: {
         </div>
       </div>
       <div className="absolute top-5 right-5 flex gap-2">
+        <Tooltip interactive content="收藏到「素材库」笔记">
+          <IconButton shape="circle" onClick={() => void collectMediaWithFeedback("image", src, name, "inbox", alt)}
+            aria-label="收藏图片到素材库" className="bg-background shadow-popover"><BookmarkPlus size={16} /></IconButton>
+        </Tooltip>
         <Tooltip interactive content={m.image_copy()}>
           <IconButton shape="circle" disabled={!size.width} onClick={() => { if (image.current) void copyImageToClipboard(image.current); }}
             aria-label={m.image_copy()} className="bg-background shadow-popover"><Copy size={16} /></IconButton>

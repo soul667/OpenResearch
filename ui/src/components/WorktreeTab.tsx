@@ -39,6 +39,8 @@ import {
   type FileContextMenuTarget,
 } from "./FileTreeActions";
 import { showAlert } from "./ui";
+import { isImageFile, isVideoFile } from "./FileTypeIcon";
+import { collectMediaWithFeedback } from "../notes/mediaCollect";
 
 export type WorktreeView = CodeBrowserView;
 
@@ -78,7 +80,7 @@ export function WorktreeTab({
   const { listChatSessionsQuery, getSessionWorktreeQuery, getCodeTreeQuery } = useWorkspace().queries;
   const workspace = useWorkspace();
   const { queryClient, workspaceKey } = workspace;
-  const { revealFileInManager } = workspace.api;
+  const { projectFileUrl, revealFileInManager } = workspace.api;
 
   const projectId = project.id;
   const sessions = useQuery(listChatSessionsQuery(projectId));
@@ -91,6 +93,8 @@ export function WorktreeTab({
   const error = (worktree.error ?? files.error)?.message;
   const loading = worktree.isFetching || files.isFetching;
   const [contextMenu, setContextMenu] = useState<FileContextMenuTarget | null>(null);
+  const menuPath = contextMenu?.path ?? "";
+  const menuKind = isImageFile(menuPath) ? "image" : isVideoFile(menuPath) ? "video" : null;
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const load = useCallback(() => {
     if (sessionId) void queryClient.invalidateQueries(getSessionWorktreeQuery(sessionId));
@@ -222,6 +226,9 @@ export function WorktreeTab({
         <FileContextMenu
           target={contextMenu}
           onOpen={() => openFile(contextMenu.path, "keepOpen")}
+          onCollect={menuKind
+            ? () => void collectMediaWithFeedback(menuKind, projectFileUrl(projectId, menuPath, source), menuPath.split("/").pop() ?? menuPath)
+            : undefined}
           onReveal={canManageFiles && !remote
             ? () => void reveal(contextMenu.path)
             : undefined}

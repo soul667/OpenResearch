@@ -40,6 +40,7 @@
   "artifacts_tab_open_raw_in_new_tab": "Abrir sin formato en una pestaña nueva",
   "artifacts_tab_this_is_the_project_s_durable_output_space": "Este es el espacio de resultados permanente del proyecto: informes, figuras, imágenes, CSV, PDF y otros artefactos de investigación. Pídele al agente un informe o añade tus propios archivos.",
   "file_tree_delete_confirm": "¿Eliminar “{path}”? Esta acción no se puede deshacer.",
+  "notes_collect_media": "Añadir a la biblioteca multimedia",
   "file_tree_duplicate": "Duplicar",
   "file_tree_file_actions": "Acciones de archivo para {path}",
   "file_tree_open": "Abrir",

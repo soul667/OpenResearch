@@ -40,6 +40,7 @@
   "artifacts_tab_open_raw_in_new_tab": "Open raw in new tab",
   "artifacts_tab_this_is_the_project_s_durable_output_space": "This is the project's durable output space for reports, figures, images, CSVs, PDFs, and other research artifacts. Ask the agent for a write-up or add your own files.",
   "file_tree_delete_confirm": "Delete “{path}”? This cannot be undone.",
+  "notes_collect_media": "Add to media library",
   "file_tree_duplicate": "Duplicate",
   "file_tree_file_actions": "File actions for {path}",
   "file_tree_open": "Open",

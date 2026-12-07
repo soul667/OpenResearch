@@ -40,6 +40,7 @@
   "artifacts_tab_open_raw_in_new_tab": "新しいタブで元のファイルを開く",
   "artifacts_tab_this_is_the_project_s_durable_output_space": "レポート、図、画像、CSV、PDF などの研究成果物を永続的に保存するプロジェクトの領域です。エージェントに文書の作成を依頼するか、ファイルを追加してください。",
   "file_tree_delete_confirm": "「{path}」を削除しますか？この操作は取り消せません。",
+  "notes_collect_media": "素材ライブラリに追加",
   "file_tree_duplicate": "複製",
   "file_tree_file_actions": "{path} のファイル操作",
   "file_tree_open": "開く",

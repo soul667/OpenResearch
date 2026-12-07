@@ -40,6 +40,7 @@
   "artifacts_tab_open_raw_in_new_tab": "नए टैब में रॉ खोलें",
   "artifacts_tab_this_is_the_project_s_durable_output_space": "यह प्रोजेक्ट का स्थायी आउटपुट स्थान है — रिपोर्ट, फ़िगर, इमेज, CSV, PDF और अन्य शोध आर्टिफ़ैक्ट के लिए। एजेंट से कोई लेख लिखने को कहें या अपनी फ़ाइलें खुद जोड़ें।",
   "file_tree_delete_confirm": "“{path}” हटाएं? इसे वापस नहीं लाया जा सकता।",
+  "notes_collect_media": "मीडिया लाइब्रेरी में जोड़ें",
   "file_tree_duplicate": "डुप्लिकेट करें",
   "file_tree_file_actions": "{path} के लिए फ़ाइल क्रियाएं",
   "file_tree_open": "खोलें",

@@ -33,6 +33,7 @@ import { FileChip, FileReference, FileScopeContext, type OpenFile } from "./File
 import { isVideoFile } from "./FileTypeIcon";
 import { ImageModal } from "./ImageModal";
 import { ImageMenu, VideoMenu } from "./ImageMenu";
+import { ImageCollectOverlay } from "../notes/mediaCollect";
 import { mediaUnavailable } from "./MediaUnavailable";
 import { fileNameOf } from "../download";
 import { CITED_ID } from "../agentMessages";
@@ -73,14 +74,17 @@ function MarkdownImage({ sources, downloadName, alt = "", ...props }: ImgHTMLAtt
   const changeExpanded = carousel?.setExpanded ?? setExpanded;
   const displayedSrc = sources[attempt];
   return <>
-    <ImageMenu src={displayedSrc ?? ""} name={downloadName}><img {...props} src={displayedSrc} alt={alt} role="button" tabIndex={0} aria-haspopup="dialog"
-      onClick={(event) => { event.preventDefault(); event.stopPropagation(); changeExpanded(true); }}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault(); event.stopPropagation(); changeExpanded(true);
-        }
-      }}
-      onError={attempt + 1 < sources.length ? () => setAttempt(attempt + 1) : undefined} /></ImageMenu>
+    <span className="group/mdimg relative inline-block max-w-full align-top">
+      <ImageMenu src={displayedSrc ?? ""} name={downloadName}><img {...props} src={displayedSrc} alt={alt} role="button" tabIndex={0} aria-haspopup="dialog"
+        onClick={(event) => { event.preventDefault(); event.stopPropagation(); changeExpanded(true); }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault(); event.stopPropagation(); changeExpanded(true);
+          }
+        }}
+        onError={attempt + 1 < sources.length ? () => setAttempt(attempt + 1) : undefined} /></ImageMenu>
+      <ImageCollectOverlay src={displayedSrc} name={downloadName} alt={alt} />
+    </span>
     {(carousel?.expanded ?? expanded) && displayedSrc && <ImageModal key={displayedSrc} src={displayedSrc} alt={alt} name={downloadName} onClose={() => changeExpanded(false)} />}
   </>;
 }

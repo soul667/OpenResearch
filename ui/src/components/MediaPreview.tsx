@@ -1,13 +1,15 @@
 import { m } from "../paraglide/messages.js";
 import { ltr } from "../i18n";
+import { BookmarkPlus } from "lucide-react";
 import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { FilePresentation } from "../api";
 import { ImageMenu } from "./ImageMenu";
+import { collectMediaWithFeedback } from "../notes/mediaCollect";
 import { VideoPlayer } from "./InlineVideo";
 import { MediaCopyButton, MediaDownloadButton, MediaToolbarSlot } from "./mediaToolbar";
 import { MediaUnavailable, mediaUnavailable } from "./MediaUnavailable";
-import { Spinner } from "./ui";
+import { IconButton, Spinner } from "./ui";
 
 // PDF.js is large, so it loads with the first PDF rather than the dashboard. A
 // tab left open across an update asks for a chunk the new build doesn't have.
@@ -123,6 +125,17 @@ export function MediaPreview({
       {/* PdfPreview renders its own so the button stays after its lazily mounted controls. */}
       {download && kind !== "pdf" && toolbarSlot &&
         createPortal(<>
+          {(kind === "image" || kind === "video") && (
+            <IconButton
+              size="small"
+              aria-label="收藏到素材库笔记"
+              data-tip="收藏到「素材库」笔记"
+              data-tip-align="end"
+              onClick={() => void collectMediaWithFeedback(kind, url, name, "inbox")}
+            >
+              <BookmarkPlus size={14} />
+            </IconButton>
+          )}
           {kind === "image" && <MediaCopyButton image={image} />}
           <MediaDownloadButton url={url} name={name} />
         </>, toolbarSlot)}

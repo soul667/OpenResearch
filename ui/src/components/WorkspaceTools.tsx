@@ -9,7 +9,7 @@ import { statusLabel } from "./StatusBadge";
 
 import { TARGET_LABELS } from "../computeTargets";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, FlaskConical, HelpCircle, FolderOpen, Package, GitBranch, Cpu, MessagesSquare, Plus, Search, Terminal } from "lucide-react";
+import { ChevronDown, ChevronRight, FlaskConical, HelpCircle, FolderOpen, NotebookText, Package, GitBranch, Cpu, MessagesSquare, Plus, Search, Terminal } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 
 import { countChanges, parseDiffFiles } from "./GitDiff";
@@ -24,14 +24,15 @@ import { usePopover } from "./ModelPicker";
 import { formatForDisplay } from "@tanstack/react-hotkeys";
 import { appHotkeys } from "../hotkeys";
 import { navigateKeyboardList, navigateKeyboardRow } from "../keyboardNavigation";
+import { notesLabels } from "../notes/labels";
 
-export function WorkspaceTools({ expanded, experiments, runs, onOpenExperiment, rightOffset, activeView, projectId, onCompute, sessionId, busy, onChanges, onFiles, onTerminal, findOpen, onFind, onArtifacts, onExperiments, onSideChat, sessions, onSelectSideChat, onOpenDelegate }: {
+export function WorkspaceTools({ expanded, experiments, runs, onOpenExperiment, rightOffset, activeView, projectId, onCompute, sessionId, busy, onChanges, onFiles, onTerminal, findOpen, onFind, onArtifacts, onNotes, onExperiments, onSideChat, sessions, onSelectSideChat, onOpenDelegate }: {
   expanded: boolean;
   experiments: Experiment[];
   runs: Run[];
   onOpenExperiment: (id: string, runId: string) => void;
   rightOffset?: number;
-  activeView: "files" | "artifacts" | "experiments" | "terminal" | null;
+  activeView: "files" | "artifacts" | "experiments" | "terminal" | "notes" | null;
   projectId: string;
   onCompute: () => void;
   sessionId: string | null;
@@ -42,6 +43,7 @@ export function WorkspaceTools({ expanded, experiments, runs, onOpenExperiment, 
   findOpen: boolean;
   onFind: () => void;
   onArtifacts: () => void;
+  onNotes?: () => void;
   onExperiments: () => void;
   /** Absent until there is a chat to branch from. */
   onSideChat?: () => void;
@@ -59,6 +61,7 @@ export function WorkspaceTools({ expanded, experiments, runs, onOpenExperiment, 
     { id: "search", label: m.chat_search_title(), Icon: Search, onClick: onFind, shortcut: appHotkeys["chat.find"].hotkey },
     { id: "files", label: m.app_files(), Icon: FolderOpen, onClick: onFiles, shortcut: appHotkeys["files.open"].hotkey },
     { id: "artifacts", label: m.app_artifacts(), Icon: Package, onClick: onArtifacts, shortcut: appHotkeys["artifacts.open"].hotkey },
+    ...(onNotes ? [{ id: "notes", label: notesLabels().appNotes, Icon: NotebookText, onClick: onNotes, shortcut: undefined }] : []),
     { id: "experiments", label: m.app_experiments(), Icon: FlaskConical, onClick: onExperiments, shortcut: appHotkeys["experiments.open"].hotkey },
     { id: "terminal", label: m.workspace_terminal(), Icon: Terminal, onClick: onTerminal, shortcut: appHotkeys["terminal.open"].hotkey },
   ].map((item) => ({

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  BookmarkPlus,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -14,6 +15,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { ltr } from "../i18n";
+import { collectMediaWithFeedback } from "../notes/mediaCollect";
 import { m } from "../paraglide/messages.js";
 import { mediaUnavailable } from "./MediaUnavailable";
 
@@ -635,6 +637,15 @@ export function VideoPlayer({
             >
               <Download size={13} />
             </a>
+            <button
+              type="button"
+              aria-label="收藏视频到素材库"
+              title="收藏视频到「素材库」笔记"
+              onClick={() => void collectMediaWithFeedback("video", fallbackUrl, name, "inbox", label)}
+              className="flex size-6 items-center justify-center rounded-sm text-subtext hover:bg-background/80 hover:text-text"
+            >
+              <BookmarkPlus size={13} />
+            </button>
             <button
               type="button"
               aria-label={m.media_preview_shortcuts()}

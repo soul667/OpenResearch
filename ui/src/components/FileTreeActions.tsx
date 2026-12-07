@@ -104,6 +104,7 @@ export function fileContextMenuTarget(
 export function FileContextMenu({
   target,
   onOpen,
+  onCollect,
   onRename,
   onDuplicate,
   onCopyPath,
@@ -113,6 +114,7 @@ export function FileContextMenu({
 }: {
   target: FileContextMenuTarget;
   onOpen: () => void;
+  onCollect?: () => void;
   onRename?: () => void;
   onDuplicate?: () => void;
   onCopyPath: () => void;
@@ -162,6 +164,7 @@ export function FileContextMenu({
             >
               <Menu.Item nativeButton render={<MenuItem size="compact" className="data-highlighted:bg-surface" />} onClick={onOpen}>{m.file_tree_open()}</Menu.Item>
               {onReveal && <Menu.Item nativeButton render={<MenuItem size="compact" className="data-highlighted:bg-surface" />} onClick={onReveal}>{revealLabel}</Menu.Item>}
+              {onCollect && <Menu.Item nativeButton render={<MenuItem size="compact" className="data-highlighted:bg-surface" />} onClick={onCollect}>{m.notes_collect_media()}</Menu.Item>}
               {onRename && <Menu.Item nativeButton render={<MenuItem size="compact" className="data-highlighted:bg-surface" />} onClick={onRename}>{m.chat_panel_rename()}</Menu.Item>}
               {onDuplicate && <Menu.Item nativeButton render={<MenuItem size="compact" className="data-highlighted:bg-surface" />} onClick={onDuplicate}>{m.file_tree_duplicate()}</Menu.Item>}
               <Menu.Item nativeButton render={<MenuItem size="compact" className="data-highlighted:bg-surface" />} onClick={onCopyPath}>{m.artifacts_copy_path()}</Menu.Item>

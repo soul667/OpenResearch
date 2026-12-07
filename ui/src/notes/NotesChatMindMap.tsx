@@ -1,0 +1,673 @@
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  applyNodeChanges,
+  Background,
+  BackgroundVariant,
+  Handle,
+  Position,
+  ReactFlow,
+  type Edge,
+  type Node,
+  type NodeChange,
+  type NodeProps,
+  type ReactFlowInstance,
+} from "@xyflow/react";
+import { useQuery } from "@tanstack/react-query";
+import {
+  CornerDownLeft,
+  ExternalLink,
+  GitBranch,
+  ListTree,
+  Loader2,
+  LocateFixed,
+  MessagesSquare,
+  Plus,
+  X,
+} from "lucide-react";
+import type { ChatSession } from "../api";
+import { showAlert } from "../components/ui";
+import { activePath } from "../transcriptTree";
+import { useWorkspace } from "../workspace";
+import { extractMessageText, type SideChatTreeNode } from "./chatEmbedHelpers";
+
+export type BranchGraphStyle = "outline" | "mindmap";
+
+const BRANCH_STYLE_STORAGE_KEY = "openresearch-notes-branch-style";
+
+interface MindNodeData extends Record<string, unknown> {
+  sessionId: string;
+  title: string;
+  isRoot: boolean;
+  busy: boolean;
+  childCount: number;
+  expanded: boolean;
+  selected: boolean;
+  editable: boolean;
+  onToggleExpand: (id: string) => void;
+  onOpenTranscript: (id: string) => void;
+  onForkChild: (parentId: string, question?: string) => void;
+  onOpenExternal: (id: string) => void;
+}
+
+type MindFlowNode = Node<MindNodeData, "mindNode">;
+
+const MindMapBranchCard = memo(function MindMapBranchCard({ data }: NodeProps<MindFlowNode>) {
+  const workspace = useWorkspace();
+  const [quickAsk, setQuickAsk] = useState("");
+  const [sending, setSending] = useState(false);
+
+  const msgQuery = useQuery({
+    ...workspace.queries.getChatMessagesQuery(data.sessionId),
+    enabled: Boolean(data.expanded && data.sessionId),
+    staleTime: 15_000,
+  });
+
+  const summary = useMemo(() => {
+    if (!data.expanded) return null;
+    const msgs = activePath(msgQuery.data?.messages ?? [], msgQuery.data?.activeLeafId ?? null);
+    let lastUser = "";
+    let lastAssistant = "";
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const txt = extractMessageText(msgs[i].parts).replace(/\s+/g, " ").trim();
+      if (!txt) continue;
+      if (!lastAssistant && msgs[i].role === "assistant") lastAssistant = txt;
+      else if (!lastUser && msgs[i].role === "user") lastUser = txt;
+      if (lastUser && lastAssistant) break;
+    }
+    return { count: msgs.length, lastUser, lastAssistant };
+  }, [data.expanded, msgQuery.data]);
+
+  const handleQuickReply = async () => {
+    const q = quickAsk.trim();
+    if (!q || sending) return;
+    setSending(true);
+    try {
+      await workspace.api.sendChatMessage(data.sessionId, q, {});
+      setQuickAsk("");
+      void workspace.queries.refreshChatMessages(data.sessionId).catch(() => {});
+    } catch (err) {
+      showAlert(err instanceof Error ? err.message : String(err), "error");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <div
+      className={`group/mcard relative w-[224px] rounded-lg border transition-shadow select-none ${
+        data.selected
+          ? "border-text bg-background shadow-md"
+          : data.isRoot
+            ? "border-border-strong bg-surface/90 shadow-xs"
+            : "border-border bg-background/95 shadow-2xs hover:border-border-strong"
+      }`}
+    >
+      {!data.isRoot && <Handle type="target" position={Position.Left} />}
+
+      {/* Node Header: Clickable to expand in-place on the 2D Mind-Map; Drag freely to reposition! */}
+      <div className="flex items-center gap-1.5 px-2.5 py-1.5">
+        <span
+          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+            data.busy ? "animate-pulse bg-accent-green" : data.isRoot ? "bg-text" : "bg-muted"
+          }`}
+        />
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            data.onToggleExpand(data.sessionId);
+          }}
+          title="点击展开节点摘要与快捷分叉 · 按住可任意拖拽位置"
+          className="nodrag min-w-0 flex-1 cursor-pointer truncate text-start text-[11.5px] font-medium text-text"
+        >
+          {data.title}
+        </button>
+
+        {data.childCount > 0 && (
+          <span className="shrink-0 rounded bg-surface px-1 py-0.2 font-mono text-[9.5px] text-muted">
+            {data.childCount}
+          </span>
+        )}
+
+        <div className="nodrag flex shrink-0 items-center gap-0.5">
+          {!data.isRoot && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                data.onOpenTranscript(data.sessionId);
+              }}
+              title="展开完整分支对话"
+              aria-label="展开分支对话"
+              className={`flex h-5 w-5 cursor-pointer items-center justify-center rounded text-subtext hover:bg-panel hover:text-text ${
+                data.selected ? "bg-panel text-text" : ""
+              }`}
+            >
+              <MessagesSquare size={10} />
+            </button>
+          )}
+          {data.editable && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                data.onForkChild(data.sessionId);
+              }}
+              title="从此节点向右继续分叉子对话"
+              aria-label="创建子分支"
+              className="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-subtext hover:bg-panel hover:text-text"
+            >
+              <Plus size={11} />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              data.onOpenExternal(data.sessionId);
+            }}
+            title="在主栏打开"
+            aria-label="主栏打开"
+            className="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-muted opacity-0 group-hover/mcard:opacity-100 hover:bg-panel hover:text-text"
+          >
+            <ExternalLink size={10} />
+          </button>
+        </div>
+      </div>
+
+      {/* Expanded In-Canvas Mind-Map Preview + Quick Reply / Sub-Fork */}
+      {data.expanded && (
+        <div
+          onMouseDown={(e) => e.stopPropagation()}
+          onKeyDown={(e) => e.stopPropagation()}
+          className="nodrag nowheel border-t border-border-variant/80 bg-surface/35 px-2.5 py-2 text-[11px]"
+        >
+          {msgQuery.isLoading ? (
+            <div className="flex items-center gap-1.5 py-1 text-muted">
+              <Loader2 size={11} className="animate-spin" />
+              <span>加载中…</span>
+            </div>
+          ) : summary && (summary.lastUser || summary.lastAssistant) ? (
+            <div className="flex flex-col gap-1">
+              {summary.lastUser && (
+                <div className="line-clamp-2 text-[10.5px] text-subtext">
+                  <span className="font-mono text-muted">Q: </span>
+                  {summary.lastUser}
+                </div>
+              )}
+              {summary.lastAssistant && (
+                <div className="line-clamp-3 border-s border-border-strong ps-1.5 text-[10.5px] leading-relaxed text-text">
+                  {summary.lastAssistant}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="text-[10.5px] text-muted">空节点 · 可追问或向右分叉</div>
+          )}
+
+          {data.editable && (
+            <div className="mt-1.5 flex items-center gap-1">
+              <input
+                value={quickAsk}
+                onChange={(e) => setQuickAsk(e.target.value)}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void handleQuickReply();
+                  }
+                }}
+                placeholder="追问或分叉新思路…"
+                className="h-6 min-w-0 flex-1 rounded border border-border-variant bg-background px-1.5 text-[10.5px] text-text outline-none focus:border-border"
+              />
+              <button
+                type="button"
+                disabled={sending || !quickAsk.trim()}
+                onClick={() => void handleQuickReply()}
+                title="在此节点追问"
+                className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded bg-text text-background disabled:opacity-35"
+              >
+                <CornerDownLeft size={10} />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const q = quickAsk.trim();
+                  setQuickAsk("");
+                  data.onForkChild(data.sessionId, q || undefined);
+                }}
+                title="带着输入问题向右分叉一个新子节点"
+                className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded border border-border bg-background text-text hover:bg-panel"
+              >
+                <GitBranch size={10} />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      <Handle type="source" position={Position.Right} />
+    </div>
+  );
+});
+
+const NODE_TYPES = { mindNode: MindMapBranchCard };
+
+/**
+ * Interactive 2D Mind-Map Canvas (`@xyflow/react`) for Multi-Level Side-Chat Branching:
+ * - Hierarchical left-to-right layout (`Root -> Branch -> Sub-branch`) with smooth Bezier curves
+ * - Draggable nodes (`nodesDraggable`), zoom/pan, fit-view
+ * - Click any node to expand Q&A & fork further directly on the Mind-Map canvas
+ */
+export const NotesChatMindMap = memo(function NotesChatMindMap({
+  rootSessionId,
+  rootTitle,
+  rootBusy,
+  treeRoots,
+  totalCount,
+  selectedSideId,
+  heightPx,
+  editable,
+  creatingBranch,
+  onSelectSide,
+  onCreateBranch,
+  onClose,
+  onOpenSession,
+}: {
+  rootSessionId: string;
+  rootTitle: string;
+  rootBusy: boolean;
+  treeRoots: readonly SideChatTreeNode<ChatSession>[];
+  totalCount: number;
+  selectedSideId: string | null;
+  heightPx: number;
+  editable: boolean;
+  creatingBranch: boolean;
+  onSelectSide: (sessionId: string | null) => void;
+  onCreateBranch: (parentSessionId: string, excerpt?: string, question?: string) => Promise<void>;
+  onClose: () => void;
+  onOpenSession: (sessionId: string) => void;
+}) {
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
+  const [graphStyle, setGraphStyle] = useState<BranchGraphStyle>(() => {
+    try {
+      const saved = localStorage.getItem(BRANCH_STYLE_STORAGE_KEY);
+      if (saved === "outline" || saved === "mindmap") {
+        return saved;
+      }
+    } catch {
+      // ignore
+    }
+    return "outline";
+  });
+  const manualPositionsRef = useRef<Record<string, { x: number; y: number }>>({});
+  const [rfNodes, setRfNodes] = useState<MindFlowNode[]>([]);
+  const [rfInstance, setRfInstance] = useState<ReactFlowInstance<MindFlowNode, Edge> | null>(null);
+
+  const handleSelectStyle = useCallback(
+    (next: BranchGraphStyle) => {
+      manualPositionsRef.current = {};
+      setGraphStyle(next);
+      try {
+        localStorage.setItem(BRANCH_STYLE_STORAGE_KEY, next);
+      } catch {
+        // ignore
+      }
+      if (next !== "outline" && rfInstance) {
+        window.setTimeout(() => {
+          void rfInstance.fitView({ padding: 0.18, maxZoom: 1.05, duration: 220 });
+        }, 50);
+      }
+    },
+    [rfInstance],
+  );
+
+  const toggleExpand = useCallback((id: string) => {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const handleOpenTranscript = useCallback(
+    (id: string) => {
+      onSelectSide(selectedSideId === id ? null : id);
+    },
+    [onSelectSide, selectedSideId],
+  );
+
+  const handleFork = useCallback(
+    (parentId: string, question?: string) => {
+      void onCreateBranch(parentId, undefined, question);
+    },
+    [onCreateBranch],
+  );
+
+  const { nodes, edges } = useMemo(() => {
+    if (graphStyle !== "mindmap") {
+      return { nodes: [] as MindFlowNode[], edges: [] as Edge[] };
+    }
+    const outNodes: MindFlowNode[] = [];
+    const outEdges: Edge[] = [];
+
+    const makeData = (
+      sid: string,
+      title: string,
+      isRoot: boolean,
+      busy: boolean,
+      childCount: number,
+    ): MindNodeData => ({
+      sessionId: sid,
+      title,
+      isRoot,
+      busy,
+      childCount,
+      expanded: expandedIds.has(sid),
+      selected: !isRoot && selectedSideId === sid,
+      editable,
+      onToggleExpand: toggleExpand,
+      onOpenTranscript: handleOpenTranscript,
+      onForkChild: handleFork,
+      onOpenExternal: onOpenSession,
+    });
+
+    // Left-to-Right Mind-Map (`mindmap`)
+    const X_GAP = 268;
+    let leafCursorY = 0;
+
+    const placeSubtree = (node: SideChatTreeNode<ChatSession>, depth: number): number => {
+      const sid = node.session.id;
+      const isExp = expandedIds.has(sid);
+      const slotH = isExp ? 176 : 58;
+      let centerY: number;
+
+      if (node.children.length === 0) {
+        centerY = leafCursorY + slotH / 2;
+        leafCursorY += slotH;
+      } else {
+        const childCenters = node.children.map((c) => placeSubtree(c, depth + 1));
+        centerY = (childCenters[0] + childCenters[childCenters.length - 1]) / 2;
+        leafCursorY = Math.max(leafCursorY, centerY + slotH / 2);
+      }
+
+      const autoPos = { x: depth * X_GAP, y: centerY - 20 };
+      const pos = manualPositionsRef.current[sid] ?? autoPos;
+
+      outNodes.push({
+        id: sid,
+        type: "mindNode",
+        position: pos,
+        data: makeData(
+          sid,
+          node.session.title?.trim() || `分支 ${sid.slice(0, 6)}`,
+          false,
+          Boolean(node.session.busy),
+          node.children.length,
+        ),
+      });
+
+      for (const child of node.children) {
+        outEdges.push({
+          id: `e-${sid}-${child.session.id}`,
+          source: sid,
+          target: child.session.id,
+          type: "default",
+          style: { stroke: "var(--border-strong, var(--border))", strokeWidth: 1.3 },
+        });
+      }
+      return centerY;
+    };
+
+    const rootChildCenters = treeRoots.map((r) => placeSubtree(r, 1));
+    const rootCenterY =
+      rootChildCenters.length > 0
+        ? (rootChildCenters[0] + rootChildCenters[rootChildCenters.length - 1]) / 2
+        : 60;
+
+    const rootPos = manualPositionsRef.current[rootSessionId] ?? { x: 0, y: rootCenterY - 20 };
+    outNodes.unshift({
+      id: rootSessionId,
+      type: "mindNode",
+      position: rootPos,
+      data: makeData(rootSessionId, rootTitle || "主对话", true, rootBusy, treeRoots.length),
+    });
+
+    for (const r of treeRoots) {
+      outEdges.push({
+        id: `e-${rootSessionId}-${r.session.id}`,
+        source: rootSessionId,
+        target: r.session.id,
+        type: "default",
+        style: { stroke: "var(--border-strong, var(--border))", strokeWidth: 1.4 },
+      });
+    }
+
+    return { nodes: outNodes, edges: outEdges };
+  }, [
+    editable,
+    expandedIds,
+    graphStyle,
+    handleFork,
+    handleOpenTranscript,
+    onOpenSession,
+    rootBusy,
+    rootSessionId,
+    rootTitle,
+    selectedSideId,
+    toggleExpand,
+    treeRoots,
+  ]);
+
+  useEffect(() => {
+    setRfNodes(nodes);
+  }, [nodes]);
+
+  // Fit graph cleanly when branch count changes
+  useEffect(() => {
+    if (!rfInstance) return;
+    const t = window.setTimeout(() => {
+      void rfInstance.fitView({ padding: 0.18, maxZoom: 1.05, duration: 180 });
+    }, 60);
+    return () => window.clearTimeout(t);
+  }, [rfInstance, totalCount]);
+
+  // Update only dragged node coordinates at 60fps without re-running recursive tree layout!
+  const handleNodesChange = useCallback((changes: NodeChange<MindFlowNode>[]) => {
+    for (const ch of changes) {
+      if (ch.type === "position" && ch.position) {
+        manualPositionsRef.current[ch.id] = ch.position;
+      }
+    }
+    setRfNodes((cur) => applyNodeChanges(changes, cur));
+  }, []);
+
+  return (
+    <div
+      style={{ height: `${heightPx}px` }}
+      className="orx-mindmap-flow relative flex w-full min-w-0 shrink-0 flex-col overflow-hidden border-t border-border-variant bg-canvas/60 @[600px]/chatembed:w-auto @[600px]/chatembed:min-w-[290px] @[600px]/chatembed:flex-1 @[600px]/chatembed:shrink @[600px]/chatembed:border-s @[600px]/chatembed:border-t-0"
+    >
+      {/* Minimal Icon-Only Floating Corner Toolbar */}
+      <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex items-center justify-between">
+        <span className="pointer-events-auto inline-flex items-center gap-1 rounded-md border border-border-variant bg-background/90 px-2 py-0.5 font-mono text-[10.5px] text-subtext shadow-2xs backdrop-blur-xs">
+          <GitBranch size={11} />
+          <span>{totalCount}</span>
+        </span>
+
+        <div className="pointer-events-auto flex items-center gap-0.5 rounded-md border border-border-variant bg-background/90 p-0.5 shadow-2xs backdrop-blur-xs">
+          {/* 2-Mode Branch Switcher (`列表` 默认 · `思维导图` 可选) */}
+          {(
+            [
+              { id: "outline", icon: ListTree, title: "分支列表（默认）" },
+              { id: "mindmap", icon: GitBranch, title: "思维导图（可选）" },
+            ] as const
+          ).map((st) => {
+            const Icon = st.icon;
+            const active = graphStyle === st.id;
+            return (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => handleSelectStyle(st.id)}
+                title={st.title}
+                aria-label={st.title}
+                aria-pressed={active}
+                className={`flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded transition-colors ${
+                  active
+                    ? "bg-text text-background"
+                    : "text-subtext hover:bg-surface hover:text-text"
+                }`}
+              >
+                <Icon size={11} />
+              </button>
+            );
+          })}
+
+          <span className="mx-0.5 h-3.5 w-px bg-border-variant" />
+
+          {editable && (
+            <button
+              type="button"
+              disabled={creatingBranch}
+              onClick={() => void onCreateBranch(selectedSideId ?? rootSessionId)}
+              title="新建思维导图分支"
+              aria-label="新建侧边分支"
+              className="flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded text-subtext hover:bg-surface hover:text-text disabled:opacity-45"
+            >
+              {creatingBranch ? <Loader2 size={11} className="animate-spin" /> : <Plus size={12} />}
+            </button>
+          )}
+          {graphStyle !== "outline" && (
+            <button
+              type="button"
+              onClick={() => {
+                manualPositionsRef.current = {};
+                setRfNodes(nodes);
+                void rfInstance?.fitView({ padding: 0.18, maxZoom: 1.05, duration: 200 });
+              }}
+              title="居中自适应全部导图节点"
+              aria-label="自适应导图视野"
+              className="flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded text-subtext hover:bg-surface hover:text-text"
+            >
+              <LocateFixed size={11} />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            title="收起思维导图"
+            aria-label="收起侧边导图"
+            className="flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded text-muted hover:bg-surface hover:text-text"
+          >
+            <X size={12} />
+          </button>
+        </div>
+      </div>
+
+      {graphStyle === "outline" ? (
+        <div className="flex h-full flex-col gap-0.5 overflow-y-auto px-3 pb-3 pt-10 text-xs">
+          <div className="mb-1 flex items-center gap-1.5 rounded-md border border-border-variant bg-background/80 px-2.5 py-1.5 font-semibold text-text">
+            <span className={`h-1.5 w-1.5 rounded-full ${rootBusy ? "animate-pulse bg-accent-green" : "bg-text"}`} />
+            <span className="min-w-0 flex-1 truncate">{rootTitle || "主对话"}</span>
+            {editable && (
+              <button
+                type="button"
+                onClick={() => void onCreateBranch(rootSessionId)}
+                title="从主对话新建分支"
+                className="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-subtext hover:bg-surface hover:text-text"
+              >
+                <Plus size={11} />
+              </button>
+            )}
+          </div>
+          {(() => {
+            const renderOutlineRows = (
+              items: readonly SideChatTreeNode<ChatSession>[],
+              depth: number,
+            ): React.ReactNode =>
+              items.map((item, idx) => {
+                const sid = item.session.id;
+                const isSelected = selectedSideId === sid;
+                const isLast = idx === items.length - 1;
+                return (
+                  <div key={sid} className="flex flex-col">
+                    <div
+                      style={{ paddingInlineStart: `${depth * 14 + 6}px` }}
+                      className={`group/orow flex items-center gap-1.5 rounded-md py-1 pe-1.5 transition-colors ${
+                        isSelected
+                          ? "bg-panel font-medium text-text"
+                          : "text-subtext hover:bg-surface/80 hover:text-text"
+                      }`}
+                    >
+                      <span className="font-mono text-[10px] text-muted select-none">
+                        {isLast ? "└─" : "├─"}
+                      </span>
+                      <span
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                          item.session.busy ? "animate-pulse bg-accent-green" : "bg-muted"
+                        }`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleOpenTranscript(sid)}
+                        className="min-w-0 flex-1 cursor-pointer truncate text-start text-[11.5px]"
+                      >
+                        {item.session.title?.trim() || `分支 ${sid.slice(0, 6)}`}
+                      </button>
+                      <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/orow:opacity-100">
+                        {editable && (
+                          <button
+                            type="button"
+                            onClick={() => void onCreateBranch(sid)}
+                            title="继续分叉子对话"
+                            className="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-subtext hover:bg-background hover:text-text"
+                          >
+                            <Plus size={10.5} />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onOpenSession(sid)}
+                          title="在主栏打开"
+                          className="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-muted hover:bg-background hover:text-text"
+                        >
+                          <ExternalLink size={10} />
+                        </button>
+                      </div>
+                    </div>
+                    {item.children.length > 0 && renderOutlineRows(item.children, depth + 1)}
+                  </div>
+                );
+              });
+            return treeRoots.length > 0 ? (
+              renderOutlineRows(treeRoots, 0)
+            ) : (
+              <div className="py-6 text-center text-[11px] text-muted">
+                暂无子分支 · 点击右上角「+」或在对话中选中文本一键分叉
+              </div>
+            );
+          })()}
+        </div>
+      ) : (
+        <ReactFlow
+          nodes={rfNodes}
+          edges={edges}
+          nodeTypes={NODE_TYPES}
+          onInit={setRfInstance}
+          onNodesChange={handleNodesChange}
+          nodesDraggable
+          nodesConnectable={false}
+          elementsSelectable={false}
+          fitView
+          fitViewOptions={{ padding: 0.18, maxZoom: 1.05 }}
+          minZoom={0.28}
+          maxZoom={1.5}
+          proOptions={{ hideAttribution: true }}
+        >
+          <Background variant={BackgroundVariant.Dots} gap={16} size={1} color="var(--border)" />
+        </ReactFlow>
+      )}
+    </div>
+  );
+});

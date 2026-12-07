@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useContext,
   useCallback,
   useEffect,
@@ -66,7 +68,9 @@ import {
   ChartSpline,
   ArrowDownWideNarrow,
   Check,
+  Columns2,
   FileCode,
+  SquareDashed,
   Filter,
   FlaskConical,
   FolderGit2,
@@ -75,6 +79,7 @@ import {
   Maximize2,
   MessagesSquare,
   Minimize2,
+  NotebookText,
   Package,
   ScrollText,
   Terminal,
@@ -107,6 +112,28 @@ import { SubagentTab } from "./components/SubagentTab";
 import { CodeTab, type CodeView } from "./components/CodeTab";
 import { WorktreeTab, type WorktreeView } from "./components/WorktreeTab";
 import { ArtifactsTab, findArtifactEntry } from "./components/ArtifactsTab";
+import { notesLabels } from "./notes/labels";
+import type { OpenNoteBlockTab } from "./notes/NotesTab";
+const NotesTab = lazy(() =>
+  import("./notes/NotesTab").then((mod) => ({ default: mod.NotesTab })),
+);
+
+const INITIAL_NOTES_DEEP_LINK = (() => {
+  if (typeof window === "undefined") {
+    return { open: false, max: false, ref: null as string | null };
+  }
+  const captured = (
+    window as unknown as { __ORX_NOTES_DEEP_LINK__?: { open: boolean; max: boolean; ref: string | null } }
+  ).__ORX_NOTES_DEEP_LINK__;
+  if (captured?.open) return captured;
+  const sp = new URLSearchParams(window.location.search);
+  const notesParam = (sp.get("notes") ?? "").trim().toLowerCase();
+  const refParam = (sp.get("ref") ?? "").trim() || null;
+  const open =
+    Boolean(refParam) || (notesParam !== "" && notesParam !== "0" && notesParam !== "false");
+  const max = open && notesParam !== "split";
+  return { open, max, ref: refParam };
+})();
 import { ClosableTab } from "./components/ClosableTab";
 import { SideChatTabRail, type SideChatRailItem } from "./components/SideChatTabRail";
 import { TabStrip } from "./components/TabStrip";
@@ -315,7 +342,16 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   }
   const activeSessionId = destination?.kind === "task" ? destination.sessionId ?? null : rememberedSessionRef.current;
   if (destination?.kind === "task") rememberedSessionRef.current = activeSessionId;
-  const panelOpen = pane !== undefined;
+  const [notesTabOpen, setNotesTabOpen] = useState(INITIAL_NOTES_DEEP_LINK.open);
+  const [notesTabActive, setNotesTabActive] = useState(INITIAL_NOTES_DEEP_LINK.open);
+  const [noteBlockTabs, setNoteBlockTabs] = useState<OpenNoteBlockTab[]>([]);
+  const [selectedBlockTab, setSelectedBlockTab] = useState<OpenNoteBlockTab | null>(null);
+  const [splitBlockKey, setSplitBlockKey] = useState<string | null>(null);
+  const splitBlockTab = noteBlockTabs.find((tab) => `${tab.noteId}#${tab.blockId}` === splitBlockKey) ?? null;
+  const activeBlockTab = notesTabActive ? selectedBlockTab : null;
+  const splitWithOtherTab = Boolean(splitBlockTab && !notesTabActive);
+  const persistedPanelOpen = pane !== undefined;
+  const panelOpen = persistedPanelOpen || notesTabActive;
   const selectedRunId = pane?.kind === "experiment" ? pane.runId ?? null : null;
   const [consumedLine, setConsumedLine] = useState<number | null>(null);
   const [lineJump, setLineJump] = useState(0);
@@ -349,7 +385,10 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     const next = tabPane(tab);
     navigatePane(next.kind === "file" ? { ...next, line: undefined } : next);
   }, [navigatePane]);
-  const closePanel = useCallback(() => navigatePane(undefined), [navigatePane]);
+  const closePanel = useCallback(() => {
+    setNotesTabActive(false);
+    navigatePane(undefined);
+  }, [navigatePane]);
   const setSelectedRunId = useCallback((runId: string | null) => {
     if (pane?.kind === "experiment") navigatePane({ ...pane, runId: runId ?? undefined });
   }, [pane, navigatePane]);
@@ -503,7 +542,8 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const [previewTab, setPreviewTabState] = useState<RightTab | null>(null);
   const [filesView, setFilesView] = useState<WorktreeView>("files");
   const [filesToggled, setFilesToggled] = useState<ReadonlySet<string>>(new Set());
-  const [panelMax, setPanelMax] = useState(false);
+  const [panelMax, setPanelMax] = useState(INITIAL_NOTES_DEEP_LINK.max);
+  const initialNotesMaxPendingRef = useRef(INITIAL_NOTES_DEEP_LINK.max);
   const [treeViewport, setTreeViewport] = useState<Viewport | null>(null);
   const [panelWidth, setPanelWidth] = useState(initialPanelWidth);
   const [railWidth, setRailWidth] = useState(RAIL_DEFAULT_WIDTH);
@@ -608,6 +648,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   }, []);
 
   const selectRightTab = useCallback((tab: RightTab) => {
+    setNotesTabActive(false);
     const key = rightTabKey(tab);
     const next = [
       ...tabHistoryRef.current.filter((item) => rightTabKey(item) !== key),
@@ -619,6 +660,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   }, [setRightTab]);
 
   const openRightTab = useCallback((tab: ContentTab, intent: TabOpenIntent, runId?: string, focus = true) => {
+    setNotesTabActive(false);
     const key = rightTabKey(tab);
     setLogSeek(null);
     if (focus) {
@@ -721,10 +763,10 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     filesToggled,
     selectedRunId,
     scope,
-    panelOpen,
+    panelOpen: persistedPanelOpen,
     panelMax,
     treeViewport,
-  }), [rightTab, tabHistory, experimentsTabOpen, filesTabOpen, artifactsTabOpen, terminalTabOpen, expTabs, fileTabs, planTabs, subagentTabs, sideTabs, codeTabs, contentTabOrder, previewTab, filesView, filesToggled, selectedRunId, scope, panelOpen, panelMax, treeViewport]);
+  }), [rightTab, tabHistory, experimentsTabOpen, filesTabOpen, artifactsTabOpen, terminalTabOpen, expTabs, fileTabs, planTabs, subagentTabs, sideTabs, codeTabs, contentTabOrder, previewTab, filesView, filesToggled, selectedRunId, scope, persistedPanelOpen, panelMax, treeViewport]);
   currentRightPaneStateRef.current = rightPaneState;
   const getFileScroll = useCallback(() => Object.fromEntries(fileScrollPositionsRef.current), []);
   const scrollSaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -751,7 +793,12 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     setFilesView(state.filesView);
     setFilesToggled(state.filesToggled);
     setScope(state.scope);
-    setPanelMax(state.panelMax);
+    if (initialNotesMaxPendingRef.current) {
+      initialNotesMaxPendingRef.current = false;
+      setPanelMax(true);
+    } else {
+      setPanelMax(state.panelMax);
+    }
     setTreeViewport(state.treeViewport);
     setDemoOverviewLeading(navigationRef.current.activeSessionId === DEMO_MAIN_SESSION_ID && state.fileTabs.some((tab) => sameFileTab(tab, { path: DEMO_OVERVIEW_ARTIFACT, source: "artifacts" })));
     if (restored) {
@@ -960,6 +1007,56 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     setArtifactsTabOpen(true);
     selectRightTab("artifacts");
   }, [selectRightTab]);
+
+  const openNotesTab = useCallback(() => {
+    setNotesTabOpen(true);
+    setNotesTabActive(true);
+    setSelectedBlockTab(null);
+  }, []);
+
+  const toggleNotesSplit = () => {
+    if (splitBlockTab) {
+      setSplitBlockKey(null);
+    } else if (activeBlockTab) {
+      setSplitBlockKey(`${activeBlockTab.noteId}#${activeBlockTab.blockId}`);
+      if (!mobile && !stackPanel && visiblePanelWidth < 680) setPanelMax(true);
+      openNotesTab();
+    }
+  };
+
+  const closeNotesTab = () => {
+    setNotesTabOpen(false);
+    if (!activeBlockTab) {
+      const remaining = noteBlockTabs.filter((tab) => tab !== splitBlockTab).at(-1) ?? splitBlockTab;
+      if (remaining && remaining === splitBlockTab) setSplitBlockKey(null);
+      setSelectedBlockTab(remaining);
+      if (!remaining) setNotesTabActive(false);
+    }
+  };
+
+  const openNoteBlockTab = useCallback((tab: OpenNoteBlockTab) => {
+    setNoteBlockTabs((open) => {
+      const existing = open.findIndex((item) => item.noteId === tab.noteId && item.blockId === tab.blockId);
+      if (existing === -1) return [...open, tab];
+      return open.map((item, index) => index === existing ? tab : item);
+    });
+    setSelectedBlockTab(tab);
+    setNotesTabActive(true);
+    window.requestAnimationFrame(() => document.getElementById(elementId("active-workspace-tab"))?.focus());
+  }, [elementId]);
+
+  const closeNoteBlockTab = (tab: OpenNoteBlockTab) => {
+    const remaining = noteBlockTabs.filter((item) => item !== tab);
+    if (tab === splitBlockTab) setSplitBlockKey(null);
+    setNoteBlockTabs(remaining);
+    if (selectedBlockTab !== tab) return;
+    if (notesTabOpen) setSelectedBlockTab(null);
+    else {
+      const next = remaining.at(-1) ?? null;
+      setSelectedBlockTab(next);
+      if (!next) setNotesTabActive(false);
+    }
+  };
 
   const openTerminalTab = useCallback(() => {
     setTerminalTabOpen(true);
@@ -1617,6 +1714,14 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       return;
     }
     if (region !== "right" || mainView !== "chat" || !panelOpen) return;
+    if (activeBlockTab) {
+      closeNoteBlockTab(activeBlockTab);
+      return;
+    }
+    if (notesTabActive && notesTabOpen) {
+      closeNotesTab();
+      return;
+    }
     if (typeof rightTab === "string") closeHomeTab(rightTab);
     else if ("code" in rightTab) closeCodeTab(rightTab);
     else if ("kind" in rightTab) {
@@ -1649,7 +1754,27 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     { hotkey: appHotkeys["artifacts.open"], callback: (event) => openWorkspaceShortcut(event, () => focusOpenedTab("artifacts", openArtifactsTab)) },
     { hotkey: appHotkeys["terminal.open"], callback: (event) => openWorkspaceShortcut(event, () => focusOpenedTab("terminal", openTerminalTab)) },
   ], { enabled: !!projectId && workspaceReady, requireReset: true, capture: true, preventDefault: false, ignoreInputs: false });
-  useHotkey(appHotkeys["sidebar.toggle"], toggleSidebar, { enabled: !!projectId, requireReset: true, capture: true });
+  useHotkey(
+    appHotkeys["sidebar.toggle"],
+    (event) => {
+      if (
+        event.target instanceof Element &&
+        event.target.closest(".orx-notes-editor, [contenteditable='true'], textarea")
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      toggleSidebar();
+    },
+    {
+      enabled: !!projectId,
+      requireReset: true,
+      capture: true,
+      preventDefault: false,
+      stopPropagation: false,
+    },
+  );
   useEffect(() => {
     window.ipc?.postMessage(`menu:state:${JSON.stringify({ "sidebar.toggle": { checked: railVisible } })}`);
   }, [railVisible]);
@@ -1794,9 +1919,10 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const codeTab = requestedCodeTab
     ? (codeTabs.find((tab) => sameCodeTab(tab, requestedCodeTab)) ?? null)
     : null;
-  let activeWorkspaceView: "files" | "artifacts" | "experiments" | "terminal" | null = null;
+  let activeWorkspaceView: "files" | "artifacts" | "experiments" | "terminal" | "notes" | null = null;
   if (panelOpen) {
-    if (expTab || codeTab) activeWorkspaceView = "experiments";
+    if (notesTabActive) activeWorkspaceView = "notes";
+    else if (expTab || codeTab) activeWorkspaceView = "experiments";
     else if (fileTab) activeWorkspaceView = fileTab.source === "artifacts" ? "artifacts" : "files";
     else if (rightTab === "files" || rightTab === "artifacts" || rightTab === "experiments" || rightTab === "terminal") activeWorkspaceView = rightTab;
   }
@@ -1846,7 +1972,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     <ClosableTab
       shortcut={tabShortcut(tab)}
       key={`file:${fileTabKey(tab)}`}
-      active={fileTab !== null && sameFileTab(fileTab, tab)}
+      active={!notesTabActive && fileTab !== null && sameFileTab(fileTab, tab)}
       label={tab.path.split("/").pop() || tab.path}
       icon={<FileCode size={12} className="shrink-0" />}
       preview={isPreviewTab(tab)}
@@ -1867,7 +1993,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
         <ClosableTab
           shortcut={tabShortcut(tab)}
           key={rightTabKey(tab)}
-          active={expTab !== null && sameExpTab(expTab, tab)}
+          active={!notesTabActive && expTab !== null && sameExpTab(expTab, tab)}
           label={experiment ? experiment.title || experiment.slug : "…"}
           icon={
             tab.view === "overview" ? (
@@ -1890,7 +2016,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
         <ClosableTab
           shortcut={tabShortcut(tab)}
           key={rightTabKey(tab)}
-          active={planTab !== null && planTab.promptId === tab.promptId}
+          active={!notesTabActive && planTab !== null && planTab.promptId === tab.promptId}
           label={m.chat_plan()}
           icon={<ScrollText size={12} className="shrink-0" />}
           preview={isPreviewTab(tab)}
@@ -1906,7 +2032,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
         <ClosableTab
           shortcut={tabShortcut(tab)}
           key={rightTabKey(tab)}
-          active={sideTab !== null && sideTab.sessionId === tab.sessionId}
+          active={!notesTabActive && sideTab !== null && sideTab.sessionId === tab.sessionId}
           label={session?.title?.trim() || m.side_chat_open()}
           shimmer={session?.busy ?? false}
           icon={<MessagesSquare size={12} className="shrink-0" />}
@@ -1922,7 +2048,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
         <ClosableTab
           shortcut={tabShortcut(tab)}
           key={rightTabKey(tab)}
-          active={subagentTab !== null && subagentTab.spawnPartId === tab.spawnPartId}
+          active={!notesTabActive && subagentTab !== null && subagentTab.spawnPartId === tab.spawnPartId}
           label={spawnMeta[tab.spawnPartId]?.label ?? tab.label ?? m.app_subagent()}
           shimmer={spawnMeta[tab.spawnPartId]?.running ?? false}
           icon={<Users size={12} className="shrink-0" />}
@@ -1938,7 +2064,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       <ClosableTab
         shortcut={tabShortcut(tab)}
         key={rightTabKey(tab)}
-        active={codeTab !== null && sameCodeTab(codeTab, tab)}
+        active={!notesTabActive && codeTab !== null && sameCodeTab(codeTab, tab)}
         label={experiment?.slug ?? tab.branch}
         icon={<FolderOpen size={12} className="shrink-0" />}
         preview={isPreviewTab(tab)}
@@ -2089,6 +2215,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
             findOpen={mainFind[0] !== null}
             onFind={() => mainFind[1](Date.now())}
             onArtifacts={() => focusOpenedTab("artifacts", openArtifactsTab)}
+            onNotes={openNotesTab}
             onExperiments={() => focusOpenedTab("experiments", openExperimentsTab)}
             onSideChat={activeSessionId ? () => void startSideChat(activeSessionId, "") : undefined}
             sessions={sessionsQuery.data ?? []}
@@ -2108,18 +2235,54 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
               onPointerDown={resizePanel}
             />}
             <div className={`tabs relative flex items-end gap-0 pt-1 pe-1.5 pb-0 ps-2 h-10 mac-titlebar:h-titlebar bg-background shrink-0 after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-border ${panelMax ? "mac-titlebar:ps-titlebar-controls" : ""}`}>
-              <TabStrip activeKey={rightTabKey(rightTab)}>
+              <TabStrip activeKey={activeBlockTab ? `note-block:${activeBlockTab.noteId}:${activeBlockTab.blockId}` : notesTabActive ? "home:notes" : rightTabKey(rightTab)}>
+                {notesTabOpen && (
+                  <ClosableTab
+                    key="knowledge-notes"
+                    active={notesTabActive && !activeBlockTab}
+                    label={notesLabels().appNotes}
+                    icon={<NotebookText size={12} className="shrink-0" />}
+                    onSelect={openNotesTab}
+                    onClose={closeNotesTab}
+                  />
+                )}
+                {noteBlockTabs.map((tab) => (
+                  <ClosableTab
+                    key={`${tab.noteId}#${tab.blockId}`}
+                    active={activeBlockTab === tab}
+                    label={tab.label}
+                    icon={tab === splitBlockTab
+                      ? <Columns2 size={12} className="shrink-0" />
+                      : <SquareDashed size={12} className="shrink-0" />}
+                    onSelect={() => {
+                      setSelectedBlockTab(tab);
+                      setNotesTabActive(true);
+                    }}
+                    onClose={() => closeNoteBlockTab(tab)}
+                  />
+                ))}
                 {visibleRightTabs.map((tab) => {
                   if (typeof tab !== "string") return renderContentTab(tab);
                   const home = homeTabs.find((home) => home.id === tab);
                   if (!home) return null;
                   const Icon = home.icon;
-                  return <ClosableTab key={tab} shortcut={tabShortcut(tab)} active={rightTab === tab} label={home.label}
+                  return <ClosableTab key={tab} shortcut={tabShortcut(tab)} active={!notesTabActive && rightTab === tab} label={home.label}
                     icon={<Icon size={12} className="shrink-0" />}
                     onSelect={() => selectRightTab(tab)} onClose={() => closeHomeTab(tab)} />;
                 })}
               </TabStrip>
               <div className="panel-controls inline-flex items-center gap-0.5 self-center py-0 px-1.5 shrink-0">
+                {(activeBlockTab || splitBlockTab) && (
+                  <Tooltip interactive content={splitBlockTab ? "退出分栏" : "分栏查看"}>
+                    <IconButton
+                      aria-label={splitBlockTab ? "退出分栏" : "分栏查看"}
+                      aria-pressed={Boolean(splitBlockTab)}
+                      onClick={toggleNotesSplit}
+                    >
+                      <Columns2 size={14} />
+                    </IconButton>
+                  </Tooltip>
+                )}
                 <Tooltip interactive content={panelMax ? m.app_restore_panel() : m.app_expand_panel()}>
                   <IconButton
                     aria-label={panelMax ? m.app_restore_panel() : m.app_expand_panel()}
@@ -2142,8 +2305,11 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
               </div>
             </div>
             <div data-workspace-content role="region" aria-labelledby={elementId("active-workspace-tab")} tabIndex={-1} onKeyDown={navigateKeyboardList} className="relative flex min-h-0 flex-1 flex-col focus-visible:after:pointer-events-none focus-visible:after:absolute focus-visible:after:inset-0 focus-visible:after:z-50 focus-visible:after:border-2 focus-visible:after:border-focus focus-visible:after:content-['']">
-            {/* The terminal body is the standalone TabBody after this chain. */}
-            {rightTab === "terminal" && terminalTabOpen ? null : !workspaceReady || ((pane?.kind === "experiment" || pane?.kind === "code") && !experimentDataReady) || (pane?.kind === "experiment" && pane.runId && !runDataReady) ? (
+            {/* The terminal and notes bodies are standalone TabBodies after this chain. */}
+            <div className={splitWithOtherTab ? "orx-workspace-split-shell" : "contents"}>
+            <div className={splitWithOtherTab ? "orx-notes-split" : "contents"}>
+            <div className={splitWithOtherTab ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" : "contents"}>
+            {notesTabActive || (rightTab === "terminal" && terminalTabOpen) ? null : !workspaceReady || ((pane?.kind === "experiment" || pane?.kind === "code") && !experimentDataReady) || (pane?.kind === "experiment" && pane.runId && !runDataReady) ? (
               <TabBody><Spinner /></TabBody>
             ) : (expTab && (!tabExperiment || (selectedRunId && !runs.some((run) => run.id === selectedRunId && run.experimentId === expTab.id))))
               || (requestedCodeTab && !codeExperiment)
@@ -2781,7 +2947,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
               </TabBody>
             )}
             {terminalTabOpen && setupRun && (
-              <TabBody className={rightTab === "terminal" ? undefined : "hidden"}>
+              <TabBody className={!notesTabActive && rightTab === "terminal" ? undefined : "hidden"}>
                 <SettingsCommandTerminal
                   key={setupRun.attempt}
                   path={setupRun.path}
@@ -2796,15 +2962,43 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
             )}
             {/* Hidden rather than unmounted so the shell survives tab switches within the panel. */}
             {terminalTabOpen && terminalStartedFor !== null && terminalStartedFor === terminalKey && activeProject && (
-              <TabBody className={rightTab === "terminal" && !setupRun ? undefined : "hidden"}>
+              <TabBody className={!notesTabActive && rightTab === "terminal" && !setupRun ? undefined : "hidden"}>
                 <ProjectTerminal
                   key={terminalKey}
                   projectId={activeProject.id}
                   sessionId={activeSessionId}
-                  active={rightTab === "terminal" && !setupRun}
+                  active={!notesTabActive && rightTab === "terminal" && !setupRun}
                 />
               </TabBody>
             )}
+            </div>
+            <div className={splitWithOtherTab ? "orx-notes-split-secondary" : "contents"}>
+            {/* Lazy-loaded and kept mounted while open so BlockNote never bloats initial load or reloads on tab switches. */}
+            {(notesTabOpen || noteBlockTabs.length > 0) && (() => {
+              const agent = chosenDraftAgent ?? (projectSettingsQuery.isSuccess ? projectSettings?.agent ?? uiState.preferredAgent : null);
+              return (
+                <TabBody className={notesTabActive || splitWithOtherTab ? undefined : "hidden"}>
+                  <Suspense fallback={<Spinner />}>
+                    <NotesTab
+                      currentProjectId={projectId}
+                      currentSessionId={activeSessionId}
+                      initialNoteRef={INITIAL_NOTES_DEEP_LINK.ref}
+                      activeBlockTab={splitWithOtherTab ? splitBlockTab : activeBlockTab === splitBlockTab ? null : activeBlockTab}
+                      splitBlockTab={notesTabActive ? splitBlockTab : null}
+                      onOpenBlockTab={openNoteBlockTab}
+                      onShowSourceNote={openNotesTab}
+                      preferredHarness={agent?.harness ?? null}
+                      preferredModel={agent?.model ?? null}
+                      onOpenSession={(sid, pid) => onActiveSessionChange(sid, pid ? { projectId: pid } : undefined)}
+                      onOpenFile={openChatFile}
+                    />
+                  </Suspense>
+                </TabBody>
+              );
+            })()}
+            </div>
+            </div>
+            </div>
             </div>
           </aside>
         )}

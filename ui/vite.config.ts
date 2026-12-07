@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { createLogger, defineConfig, type Plugin, type ProxyOptions } from "vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
+import { notesDevBridge } from "./src/notes/devBridge";
 
 // Backend the dev server proxies to. Defaults to the standard `orx up` port;
 // override with ORX_BACKEND when running against a backend on another port.
@@ -144,6 +145,7 @@ export default defineConfig({
   plugins: [
     pdfjsAssets(),
     devCommit(),
+    notesDevBridge(),
     tanstackRouter({ target: "react", autoCodeSplitting: false }),
     paraglideVitePlugin({
       project: "./project.inlang",

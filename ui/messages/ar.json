@@ -40,6 +40,7 @@
   "artifacts_tab_open_raw_in_new_tab": "فتح الملف الخام في تبويب جديد",
   "artifacts_tab_this_is_the_project_s_durable_output_space": "هذه هي مساحة المُخرَجات الدائمة للمشروع، للتقارير والأشكال والصور وملفات CSV وملفات PDF وغيرها من مُخرَجات البحث. اطلب من الوكيل كتابة تقرير أو أضِف ملفاتك الخاصة.",
   "file_tree_delete_confirm": "حذف «{path}»؟ لا يمكن التراجع عن هذا الإجراء.",
+  "notes_collect_media": "إضافة إلى مكتبة الوسائط",
   "file_tree_duplicate": "تكرار",
   "file_tree_file_actions": "إجراءات الملف لـ {path}",
   "file_tree_open": "فتح",

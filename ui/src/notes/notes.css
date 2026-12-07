@@ -1,0 +1,789 @@
+/* Lazy-loaded styles for OpenResearch Notes — High-End Academic / LaTeX Restraint Theme */
+
+.orx-notes-root,
+.orx-workspace-split-shell {
+  container: noted / inline-size;
+}
+
+.orx-workspace-split-shell {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.orx-notes-split,
+.orx-notes-split-secondary {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.orx-notes-split {
+  flex-direction: column;
+}
+
+.orx-notes-split-secondary {
+  border-block-start: 1px solid var(--border-variant);
+}
+
+@container noted (min-width: 680px) {
+  .orx-notes-split {
+    flex-direction: row;
+  }
+
+  .orx-notes-split-secondary {
+    border-block-start: 0;
+    border-inline-start: 1px solid var(--border-variant);
+  }
+}
+
+::highlight(notes-chat-annotations) {
+  background: var(--chat-annotation-highlight);
+}
+
+/* ============================================================================
+ * 1. Independent Notes Paper Surface Themes (decoupled from outer dark chrome)
+ * ============================================================================ */
+.orx-notes-root[data-notes-surface="paper"] {
+  --base: #ffffff;
+  --canvas: #fafafa;
+  --surface: #f6f6f4;
+  --surface-bright: #ffffff;
+  --panel: #ededeb;
+  --highlight: #e6e6e3;
+  --text: #161615;
+  --subtext: #595955;
+  --muted: #8f8f8a;
+  --border: #dfdfd9;
+  --border-variant: #ecece7;
+  --border-strong: #c8c8c0;
+  --button-hover: rgb(0 0 0 / 6%);
+  --button-active: rgb(0 0 0 / 11%);
+  --selection-background: #dce8fa;
+  --selection-text: #111111;
+  --accent-amber: #da9100;
+  --ink-amber: #935800;
+  --accent-red: #d94654;
+  --accent-green: #5eb64c;
+  --accent-blue: #3a8dff;
+  --accent-blue-strong: #2858a4;
+  --shadow-menu: 0 12px 32px rgb(0 0 0 / 12%), 0 2px 6px rgb(0 0 0 / 6%);
+  color-scheme: light;
+}
+
+.orx-notes-root[data-notes-surface="warm"] {
+  --base: #fbfaf5;
+  --canvas: #f5f3ec;
+  --surface: #f2efe6;
+  --surface-bright: #fdfcf8;
+  --panel: #e8e4d9;
+  --highlight: #dfdace;
+  --text: #1c1b18;
+  --subtext: #5e5b52;
+  --muted: #918d82;
+  --border: #ded9cc;
+  --border-variant: #eae6da;
+  --border-strong: #c7c1b2;
+  --button-hover: rgb(0 0 0 / 6%);
+  --button-active: rgb(0 0 0 / 11%);
+  --selection-background: #e3dec9;
+  --selection-text: #141310;
+  --accent-amber: #da9100;
+  --ink-amber: #935800;
+  --accent-red: #d94654;
+  --accent-green: #5eb64c;
+  --accent-blue: #3a8dff;
+  --accent-blue-strong: #2858a4;
+  --shadow-menu: 0 12px 32px rgb(0 0 0 / 12%), 0 2px 6px rgb(0 0 0 / 6%);
+  color-scheme: light;
+}
+
+.orx-notes-root[data-notes-surface="dark"] {
+  color-scheme: dark;
+}
+
+/* ============================================================================
+ * 2. Academic & LaTeX Typography Modes + Automatic Figure Numbering
+ * ============================================================================ */
+.orx-notes-editor {
+  counter-reset: orx-figure;
+}
+
+.orx-notes-font-latex {
+  font-family: "Latin Modern Roman", "Computer Modern Serif", "STIX Two Text", "Times New Roman", Georgia, "Source Han Serif SC", "Noto Serif SC", "Songti SC", serif;
+}
+
+.orx-notes-font-serif {
+  font-family: Georgia, "Source Han Serif SC", "Noto Serif SC", "Songti SC", serif;
+}
+
+.orx-notes-font-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.orx-notes-small-text .orx-notes-editor .bn-editor {
+  font-size: 13.5px;
+  line-height: 1.62;
+}
+
+.orx-notes-small-text .orx-notes-editor [data-content-type="heading"] {
+  --level: 1.44em;
+}
+
+.orx-notes-small-text .orx-notes-editor [data-content-type="heading"][data-level="2"] {
+  --level: 1.18em;
+}
+
+.orx-notes-small-text .orx-notes-editor [data-content-type="heading"][data-level="3"] {
+  --level: 1.04em;
+}
+
+/* LaTeX figure auto-numbering (`Fig. 1. ...`) + reset browser default `figure { margin: 1em 40px }`! */
+.orx-notes-editor figure,
+.orx-widget-block,
+.orx-media-asset {
+  margin-inline: 0;
+}
+
+.orx-latex-fig {
+  counter-increment: orx-figure;
+}
+
+.orx-latex-fig-prefix::before {
+  content: "Fig. " counter(orx-figure) ". ";
+  font-weight: 600;
+  font-variant-numeric: oldstyle-nums;
+  color: var(--text);
+}
+
+/* Ghost inputs that NEVER inherit `base.css` bordered box styling */
+input.orx-ghost-input,
+textarea.orx-ghost-input,
+input.orx-ghost-input:focus,
+textarea.orx-ghost-input:focus,
+.orx-notes-root input.orx-ghost-input,
+.orx-notes-root textarea.orx-ghost-input,
+.orx-notes-root input.orx-ghost-input:focus,
+.orx-notes-root textarea.orx-ghost-input:focus {
+  background: transparent !important;
+  border: 0 !important;
+  border-color: transparent !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+  box-shadow: none !important;
+  outline: none !important;
+}
+
+/* ============================================================================
+ * 3. Fix @blocknote/shadcn Transparent Toolbars, Select Popups & Side Grip
+ * ============================================================================ */
+.bn-shadcn .bn-toolbar {
+  background: var(--notes-portal-bg, var(--base)) !important;
+  color: var(--notes-portal-text, var(--text)) !important;
+  border: 1px solid var(--notes-portal-border, var(--border)) !important;
+  border-radius: 8px !important;
+  padding: 3px !important;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 14%), 0 1px 3px rgb(0 0 0 / 8%) !important;
+  gap: 2px !important;
+}
+
+.bn-shadcn .bn-toolbar button,
+.bn-shadcn .bn-toolbar [role="combobox"] {
+  background: transparent;
+  color: var(--notes-portal-text, var(--text));
+  border-radius: 5px;
+  height: 26px;
+  padding-inline: 6px;
+  font-size: 12px;
+  border: 0;
+}
+
+.bn-shadcn .bn-toolbar button:hover,
+.bn-shadcn .bn-toolbar [role="combobox"]:hover,
+.bn-shadcn .bn-toolbar button[data-state="on"],
+.bn-shadcn .bn-toolbar button[aria-pressed="true"] {
+  background: var(--notes-portal-surface, var(--surface)) !important;
+}
+
+[data-slot="select-content"],
+[data-slot="dropdown-menu-content"],
+[data-slot="dropdown-menu-sub-content"],
+[data-slot="popover-content"] {
+  background: var(--notes-portal-bg, var(--base)) !important;
+  color: var(--notes-portal-text, var(--text)) !important;
+  border: 1px solid var(--notes-portal-border, var(--border)) !important;
+  border-radius: 10px !important;
+  padding: 5px !important;
+  min-width: 156px !important;
+  width: max-content !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 16%), 0 2px 6px rgb(0 0 0 / 8%) !important;
+  z-index: 80 !important;
+}
+
+[data-slot="select-item"],
+[data-slot="dropdown-menu-item"],
+[data-slot="dropdown-menu-sub-trigger"],
+[data-slot="dropdown-menu-checkbox-item"] {
+  position: relative !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  white-space: nowrap !important;
+  border-radius: 6px !important;
+  padding: 6px 10px !important;
+  font-size: 12.5px !important;
+  line-height: 1.35 !important;
+  color: var(--notes-portal-text, var(--text)) !important;
+  cursor: pointer !important;
+  gap: 10px !important;
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+/* Fix BlockNote ShadCN CheckboxItem checkmark overlapping the leading `A` swatch */
+[data-slot="dropdown-menu-checkbox-item"] {
+  justify-content: flex-start !important;
+  padding-right: 28px !important;
+}
+
+[data-slot="dropdown-menu-checkbox-item-indicator"] {
+  position: absolute !important;
+  right: 8px !important;
+  left: auto !important;
+  top: 50% !important;
+  transform: translateY(-50%) !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 14px !important;
+  height: 14px !important;
+  pointer-events: none !important;
+}
+
+[data-slot="select-item"]:hover,
+[data-slot="select-item"]:focus,
+[data-slot="select-item"][data-highlighted],
+[data-slot="dropdown-menu-item"]:hover,
+[data-slot="dropdown-menu-item"]:focus,
+[data-slot="dropdown-menu-item"][data-highlighted],
+[data-slot="dropdown-menu-sub-trigger"]:hover,
+[data-slot="dropdown-menu-sub-trigger"][data-highlighted],
+[data-slot="dropdown-menu-checkbox-item"]:hover,
+[data-slot="dropdown-menu-checkbox-item"]:focus,
+[data-slot="dropdown-menu-checkbox-item"][data-highlighted] {
+  background: var(--notes-portal-surface, var(--surface)) !important;
+  color: var(--notes-portal-text, var(--text)) !important;
+}
+
+/* Notion-grade `⋮⋮` Block Action Menu & Submenus */
+.orx-notion-block-menu {
+  width: 248px !important;
+  min-width: 248px !important;
+  padding: 5px !important;
+}
+
+.orx-notion-sub-menu {
+  min-width: 176px !important;
+  padding: 5px !important;
+}
+
+.orx-notion-color-menu {
+  min-width: 168px !important;
+}
+
+.orx-notion-menu-row {
+  padding: 5.5px 9px !important;
+  font-size: 12.5px !important;
+}
+
+.orx-notion-menu-row[data-disabled] {
+  opacity: 0.38 !important;
+  pointer-events: none !important;
+}
+
+.orx-notion-menu-danger {
+  color: var(--ink-red, #d44c47) !important;
+}
+
+.orx-notion-menu-danger:hover,
+.orx-notion-menu-danger[data-highlighted] {
+  background: color-mix(in srgb, var(--ink-red, #d44c47) 10%, transparent) !important;
+  color: var(--ink-red, #d44c47) !important;
+}
+
+[data-slot="select-label"],
+[data-slot="dropdown-menu-label"] {
+  font-size: 10.5px !important;
+  color: var(--notes-portal-muted, var(--muted)) !important;
+  padding: 4px 8px !important;
+}
+
+[data-slot="select-separator"],
+[data-slot="dropdown-menu-separator"] {
+  background: var(--notes-portal-border, var(--border-variant)) !important;
+  height: 1px !important;
+  margin: 4px 2px !important;
+}
+
+/* Clean, uncramped Left Gutter Side Menu (`+` and `⋮⋮` drag handle) */
+.bn-shadcn .bn-side-menu {
+  gap: 1px;
+  padding: 1px 2px;
+  margin-inline-end: 6px;
+  transform: translateX(-6px);
+  border-radius: 5px;
+  opacity: 0.36;
+  transition: opacity 140ms ease, background-color 140ms ease;
+}
+
+.bn-shadcn .bn-side-menu:hover,
+.bn-shadcn .bn-side-menu[data-state="open"] {
+  opacity: 0.95;
+  background: var(--surface);
+}
+
+.bn-shadcn .bn-side-menu .bn-button {
+  width: 20px;
+  height: 22px;
+  border-radius: 4px;
+  color: var(--subtext);
+  cursor: grab;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bn-shadcn .bn-side-menu .bn-button:active {
+  cursor: grabbing;
+}
+
+.bn-shadcn .bn-side-menu .bn-button:hover {
+  background: var(--panel);
+  color: var(--text);
+}
+
+/* ============================================================================
+ * 4. Editor Prose, Headings, Toggles & KaTeX Equations
+ * ============================================================================ */
+.orx-notes-editor .bn-container,
+.orx-notes-editor .bn-editor {
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+}
+
+.orx-notes-editor .bn-editor {
+  padding-inline: 0;
+  font-size: 15px;
+  line-height: 1.72;
+}
+
+.orx-notes-editor .bn-editor strong,
+.orx-notes-editor .bn-editor b {
+  font-weight: 700;
+}
+
+.orx-notes-editor .bn-editor em,
+.orx-notes-editor .bn-editor i {
+  font-style: italic;
+}
+
+.orx-notes-editor .bn-editor u {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.orx-notes-editor .bn-editor s {
+  text-decoration: line-through;
+}
+
+.orx-notes-editor .bn-editor :not(pre) > code {
+  font-family: var(--mono);
+  font-size: 0.88em;
+  background: var(--surface);
+  border: 1px solid var(--border-variant);
+  border-radius: 4px;
+  padding: 0.08em 0.32em;
+}
+
+.orx-notes-editor [data-content-type="heading"] {
+  --level: 1.62em;
+  line-height: 1.32;
+  padding-top: 16px;
+  letter-spacing: -0.01em;
+}
+
+.orx-notes-editor [data-content-type="heading"][data-level="2"] {
+  --level: 1.28em;
+  line-height: 1.36;
+  padding-top: 13px;
+}
+
+.orx-notes-editor [data-content-type="heading"][data-level="3"] {
+  --level: 1.1em;
+  line-height: 1.42;
+  padding-top: 9px;
+}
+
+/* ============================================================================
+ * 4. Exact Line-1 Toggle Triangle Alignment (Fixes Image 6 Misalignment!)
+ * ============================================================================ */
+.orx-notes-editor .bn-toggle-frame {
+  align-items: start;
+}
+
+/* CRITICAL: Never apply padding-top to .bn-block-content inside .bn-toggle-slot!
+   Otherwise text shifts down while .bn-toggle-button (`▶`) stays stranded above! */
+.orx-notes-editor .bn-toggle-slot > .bn-block-content[data-content-type="heading"],
+.orx-notes-editor .bn-toggle-slot > :not(.bn-block-group) .bn-block-content[data-content-type="heading"] {
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+}
+
+/* Use margin-top on .bn-block-outer instead of padding-top on .bn-toggle-frame
+   so BlockNote's left `+ ⋮⋮` side menu aligns dead-center with toggle headings! */
+.orx-notes-editor .bn-block-outer:has(> .bn-block-content > .bn-toggle-frame > .bn-toggle-slot > .bn-block-content[data-content-type="heading"]),
+.orx-notes-editor .bn-block-outer:has(> .bn-block-content > .bn-toggle-frame > .bn-toggle-slot > .bn-block-content[data-content-type="heading"][data-level="1"]) {
+  margin-top: 14px;
+}
+
+.orx-notes-editor .bn-block-outer:has(> .bn-block-content > .bn-toggle-frame > .bn-toggle-slot > .bn-block-content[data-content-type="heading"][data-level="2"]) {
+  margin-top: 11px;
+}
+
+.orx-notes-editor .bn-block-outer:has(> .bn-block-content > .bn-toggle-frame > .bn-toggle-slot > .bn-block-content[data-content-type="heading"][data-level="3"]) {
+  margin-top: 7px;
+}
+
+.orx-notes-editor .bn-toggle-frame:has(> .bn-toggle-slot > .bn-block-content[data-content-type="heading"]) {
+  padding-top: 0;
+}
+
+.orx-notes-editor .bn-toggle-button,
+.orx-notes-editor .orx-folio-toggle-btn {
+  width: 22px !important;
+  height: 24px !important;
+  padding: 0 !important;
+  margin-top: 0 !important;
+  margin-inline-end: 3px !important;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0 !important;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--subtext);
+  cursor: pointer;
+  outline: none !important;
+  box-shadow: none !important;
+  transition: background-color 120ms ease, color 120ms ease, transform 120ms ease;
+}
+
+/* Override `.bn-shadcn svg:not([class*=size-]) { width: revert; height: revert }` which blew native toggle SVGs up to 24px! */
+.orx-notes-editor .bn-toggle-button > svg,
+.orx-notes-editor .orx-folio-toggle-btn > svg {
+  width: 17px !important;
+  height: 17px !important;
+  flex-shrink: 0;
+  transition: transform 150ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.orx-notes-editor .bn-toggle-frame:has(> .bn-toggle-button[aria-expanded="true"]) > .bn-toggle-slot > .bn-block-group {
+  animation: orx-toggle-reveal 180ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+@keyframes orx-toggle-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Match exact Line-1 height of H1 / H2 / H3 so `▶` is geometrically dead-centered! */
+.orx-notes-editor .bn-toggle-frame:has(> .bn-toggle-slot > .bn-block-content[data-content-type="heading"][data-level="1"]) > .bn-toggle-button {
+  height: 32px;
+  margin-top: 0;
+}
+
+.orx-notes-editor .bn-toggle-frame:has(> .bn-toggle-slot > .bn-block-content[data-content-type="heading"][data-level="2"]) > .bn-toggle-button {
+  height: 26px;
+  margin-top: 0;
+}
+
+.orx-notes-editor .bn-toggle-frame:has(> .bn-toggle-slot > .bn-block-content[data-content-type="heading"][data-level="3"]) > .bn-toggle-button {
+  height: 23px;
+  margin-top: 0;
+}
+
+.orx-notes-editor .bn-toggle-button:hover,
+.orx-notes-editor .orx-folio-toggle-btn:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.orx-notes-editor .bn-toggle-button:active,
+.orx-notes-editor .orx-folio-toggle-btn:active {
+  background: var(--panel, var(--surface));
+}
+
+.orx-notes-editor .bn-toggle-button:focus,
+.orx-notes-editor .bn-toggle-button:focus-visible,
+.orx-notes-editor .orx-folio-toggle-btn:focus,
+.orx-notes-editor .orx-folio-toggle-btn:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+.orx-notes-editor .bn-block-content[data-content-type="toggleListItem"],
+.orx-notes-editor .bn-block-content[data-content-type="chatEmbed"],
+.orx-notes-editor .bn-block-content[data-content-type="widget"],
+.orx-notes-editor .bn-block-content[data-content-type="paperCard"],
+.orx-notes-editor .bn-block-content[data-content-type="webClip"] {
+  padding-block: 2px;
+}
+
+/* BlockNote paints a blue fill + 4px ring on any node-selected block. Card blocks keep a
+   hairline instead: a stray selection is no longer loud, but you can still see which block
+   Backspace would remove. (The blue drop-target highlight is a separate rule and stays.) */
+.orx-notes-editor .bn-block-content[data-content-type="widget"].ProseMirror-selectednode > :after,
+.orx-notes-editor .bn-block-content[data-content-type="chatEmbed"].ProseMirror-selectednode > :after,
+.orx-notes-editor .bn-block-content[data-content-type="paperCard"].ProseMirror-selectednode > :after,
+.orx-notes-editor .bn-block-content[data-content-type="webClip"].ProseMirror-selectednode > :after,
+.orx-notes-editor .bn-block-content[data-content-type="mediaAsset"].ProseMirror-selectednode > :after {
+  background-color: transparent;
+  box-shadow: inset 0 0 0 1px var(--border);
+  border-radius: 8px;
+}
+
+/* Ensure capsule header buttons inherit exact prose font family, 15px size, and regular 400 weight */
+.orx-capsule-title-btn {
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.72;
+  letter-spacing: inherit;
+}
+
+/* Notion-style Small Text (`小字号`) mode — keeps toggles & capsules subpixel-aligned at 13.5px */
+.orx-notes-small-text .orx-notes-editor .bn-editor {
+  font-size: 13.5px;
+  line-height: 1.62;
+}
+
+.orx-notes-small-text .orx-capsule-title-btn {
+  font-size: 13.5px;
+  line-height: 1.62;
+}
+
+.orx-notes-small-text .orx-notes-editor .bn-toggle-button,
+.orx-notes-small-text .orx-notes-editor .orx-folio-toggle-btn {
+  height: 22px !important;
+}
+
+.orx-notes-small-text .orx-notes-editor .bn-toggle-button > svg,
+.orx-notes-small-text .orx-notes-editor .orx-folio-toggle-btn > svg {
+  width: 16px !important;
+  height: 16px !important;
+}
+
+.orx-notes-small-text .group\/caphead {
+  min-height: 22px;
+}
+
+.orx-notes-editor .bn-block-group .bn-block-group {
+  border-inline-start: 1px solid var(--border-variant);
+  margin-inline-start: 0.6rem;
+  padding-inline-start: 0.85rem;
+}
+
+.orx-math-block .katex {
+  font-size: clamp(0.9rem, 1.8vw, 1.08rem);
+}
+
+.orx-math-block .katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 4px;
+  scrollbar-width: thin;
+}
+
+.orx-inline-math .katex {
+  font-size: 1em;
+}
+
+.orx-inline-math-editing {
+  vertical-align: baseline;
+}
+
+/* Academic citation chips (`@paper` / `@note`) */
+.orx-notes-editor .bn-editor a[href*="alphaxiv.org"],
+.orx-notes-editor .bn-editor a[href*="arxiv.org"],
+.orx-notes-editor .bn-editor a[href^="orx-note://"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  padding: 0 0.38rem;
+  font-size: 0.86em;
+  font-weight: 500;
+  color: var(--text);
+  text-decoration: none;
+  line-height: 1.42;
+  vertical-align: baseline;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.orx-notes-editor .bn-editor a[href*="alphaxiv.org"]:hover,
+.orx-notes-editor .bn-editor a[href*="arxiv.org"]:hover,
+.orx-notes-editor .bn-editor a[href^="orx-note://"]:hover {
+  background: var(--panel);
+  border-color: var(--subtext);
+}
+
+@keyframes orx-note-flash {
+  0% { background-color: var(--panel); border-radius: 4px; }
+  100% { background-color: transparent; }
+}
+
+.orx-note-jump-flash {
+  animation: orx-note-flash 900ms ease-out;
+}
+
+/* Allow custom blocks (`figure*` wide breakout!) while keeping text blocks bounded */
+.orx-notes-editor,
+.orx-notes-editor .bn-container,
+.orx-notes-editor .bn-editor,
+.orx-notes-editor .bn-block-group,
+.orx-notes-editor .bn-block-outer,
+.orx-notes-editor .bn-block,
+.orx-notes-editor .bn-block-content,
+.orx-notes-editor [data-node-view-wrapper] {
+  min-width: 0;
+}
+
+.orx-chat-embed {
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.orx-chat-embed-md,
+.orx-chat-embed-md .md {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+.orx-chat-embed-md .md pre,
+.orx-chat-embed-md .md table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.orx-chat-embed-md .katex {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.orx-chat-embed-md .katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.orx-chat-embed-msg {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 84px;
+}
+
+.orx-chat-embed-md .md p {
+  margin-block: 0.35rem;
+}
+
+.orx-chat-embed-md .md pre {
+  font-size: 12px;
+  padding: 0.45rem 0.65rem;
+}
+
+.orx-chat-embed-md .md code {
+  font-size: 12px;
+}
+
+/* Mind-map ReactFlow subtle academic overrides */
+.orx-mindmap-flow .react-flow__attribution {
+  display: none;
+}
+
+.orx-mindmap-flow .react-flow__handle {
+  width: 6px;
+  height: 6px;
+  border: 1.5px solid var(--border-strong, var(--border));
+  background: var(--base);
+}
+
+/* Silky GPU-friendly accordion glide for FolioCapsule, ChatEmbed & Sidebar folders */
+.orx-folio-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  will-change: grid-template-rows, opacity;
+  transition:
+    grid-template-rows 260ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.orx-folio-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.orx-folio-collapse > .orx-folio-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+  transform: translateY(-5px);
+  transition: transform 260ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.orx-folio-collapse[data-open="true"] > .orx-folio-collapse-inner {
+  transform: translateY(0);
+}
+
+@keyframes orx-dock-rise {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 10px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.orx-bottom-assistant {
+  animation: orx-dock-rise 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orx-folio-collapse,
+  .orx-folio-collapse > .orx-folio-collapse-inner,
+  .orx-bottom-assistant,
+  .orx-notes-editor .bn-toggle-frame:has(> .bn-toggle-button[aria-expanded="true"]) > .bn-toggle-slot > .bn-block-group {
+    transition: none;
+    animation: none;
+  }
+}

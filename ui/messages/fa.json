@@ -40,6 +40,7 @@
   "artifacts_tab_open_raw_in_new_tab": "باز کردن فایل خام در زبانهٔ جدید",
   "artifacts_tab_this_is_the_project_s_durable_output_space": "این فضای پایدار خروجی پروژه برای گزارش‌ها، نمودارها، تصاویر، فایل‌های CSV و PDF و دیگر خروجی‌های پژوهشی است. از عامل بخواهید گزارشی بنویسد یا فایل‌های خودتان را اضافه کنید.",
   "file_tree_delete_confirm": "«{path}» حذف شود؟ این کار قابل بازگشت نیست.",
+  "notes_collect_media": "افزودن به کتابخانه رسانه",
   "file_tree_duplicate": "ایجاد نسخهٔ تکراری",
   "file_tree_file_actions": "عملیات فایل برای {path}",
   "file_tree_open": "باز کردن",

@@ -9,6 +9,20 @@ const locale = getLocale();
 document.documentElement.lang = locale;
 document.documentElement.dir = "ltr";
 
+// Capture `?notes=open&ref=orx-note://...` synchronously BEFORE TanStack Router redirects `/`
+(() => {
+  const sp = new URLSearchParams(window.location.search);
+  const notesParam = (sp.get("notes") ?? "").trim().toLowerCase();
+  const refParam = (sp.get("ref") ?? "").trim() || null;
+  if (refParam || (notesParam !== "" && notesParam !== "0" && notesParam !== "false")) {
+    (window as unknown as Record<string, unknown>).__ORX_NOTES_DEEP_LINK__ = {
+      open: true,
+      max: notesParam !== "split",
+      ref: refParam,
+    };
+  }
+})();
+
 // A plain-HTTP LAN origin (`orx up --host 0.0.0.0`) is not a secure context, which has no randomUUID.
 if (!("randomUUID" in crypto)) {
   Object.defineProperty(crypto, "randomUUID", {

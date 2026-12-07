@@ -40,6 +40,7 @@
   "artifacts_tab_open_raw_in_new_tab": "Otwórz surowy plik w nowej karcie",
   "artifacts_tab_this_is_the_project_s_durable_output_space": "To miejsce na trwałe wyniki projektu: raporty, wykresy, obrazy, pliki CSV, PDF i inne artefakty badawcze. Poproś agenta o przygotowanie opracowania lub dodaj własne pliki.",
   "file_tree_delete_confirm": "Usunąć „{path}”? Tej operacji nie można cofnąć.",
+  "notes_collect_media": "Dodaj do biblioteki multimediów",
   "file_tree_duplicate": "Duplikuj",
   "file_tree_file_actions": "Operacje na pliku {path}",
   "file_tree_open": "Otwórz",

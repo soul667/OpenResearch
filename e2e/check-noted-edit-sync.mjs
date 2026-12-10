@@ -39,6 +39,24 @@ try {
     if (request.headers().accept === "text/event-stream" || dest.pathname.endsWith("/events")) {
       return route.fulfill({ contentType: "text/event-stream", body: "" });
     }
+    const path = dest.pathname;
+    if (path === "/_orx/runtime") return route.fulfill({ json: { kind: "local", version: "0.0.0" } });
+    if (path === "/api/projects") return route.fulfill({ json: { projects: [{
+      id: "fixture-project", name: "Fixture project", slug: "fixture-project",
+      repoPath: "/tmp", artifactsDir: "/tmp", baselineBranch: "main", createdAt: 1, updatedAt: 1,
+    }] } });
+    if (path === "/api/settings/ui-state") return route.fulfill({ json: {
+      workspace: null, onboardingCompleted: true, tourCompleted: true, preferredAgent: null,
+      hiddenModels: [], hiddenAgents: [], favoriteModels: [], modelSectionOrder: [], collapsedModelSections: [],
+    } });
+    if (path.endsWith("/ui-state")) return route.fulfill({ json: { version: 1, tasks: {} } });
+    if (path.endsWith("/sessions")) return route.fulfill({ json: { sessions: [] } });
+    if (path.endsWith("/runs")) return route.fulfill({ json: { runs: [] } });
+    if (path.endsWith("/experiments")) return route.fulfill({ json: { experiments: [] } });
+    if (path === "/api/projects/activity") return route.fulfill({ json: { activity: [] } });
+    if (path.startsWith("/api/") || path.startsWith("/_orx/")) {
+      return route.fulfill({ status: 404, json: { error: "Outside this fixture" } });
+    }
     return route.continue();
   });
   const idle = await context.newPage();

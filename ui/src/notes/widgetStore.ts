@@ -119,6 +119,7 @@ function ensureRegistryConnected() {
   if (activeEs || typeof EventSource === "undefined") return;
 
   try {
+    let lastNotesRefresh = 0;
     activeEs = createSharedEventSource({
       url: "/__notes/events",
       eventNames: ["ready", "components", "notes"],
@@ -146,18 +147,18 @@ function ensureRegistryConnected() {
         } else if (type === "notes") {
           void (async () => {
             const remote = await fetchRemoteKnowledgeNotes();
-            if (!remote) return;
-            saveKnowledgeNotes(remote.notes);
-            saveNoteFolders(remote.folders);
-            window.dispatchEvent(
+            if (!remote || (remote.requestOrder ?? 0) < lastNotesRefresh) return;
+            lastNotesRefresh = remote.requestOrder ?? lastNotesRefresh;
+            const unclaimed = window.dispatchEvent(
               new CustomEvent<NotesExternalUpdateDetail>(NOTES_EXTERNAL_UPDATE_EVENT, {
-                detail: {
-                  notes: remote.notes,
-                  folders: remote.folders,
-                  targetNoteId: "*",
-                },
+                cancelable: true,
+                detail: { ...remote, targetNoteId: "*" },
               }),
             );
+            if (unclaimed) {
+              saveKnowledgeNotes(remote.notes);
+              saveNoteFolders(remote.folders);
+            }
           })();
         }
       },

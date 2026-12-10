@@ -14,6 +14,8 @@ let state = {
     blocks: [{ id: "paragraph", type: "paragraph", content: [{ type: "text", text: original }] }],
   }],
 };
+let holdSaves = false;
+let failedSaves = 0;
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
 try {
   const context = await browser.newContext();
@@ -25,6 +27,10 @@ try {
     if (dest.pathname === "/__notes/state") {
       if (request.method() === "GET") return route.fulfill({ json: state });
       assert.equal(request.method(), "PUT");
+      if (holdSaves) {
+        failedSaves++;
+        return route.fulfill({ status: 503, json: { error: "Temporary test outage" } });
+      }
       const { folders, notes } = request.postDataJSON();
       state = { folders, notes };
       return route.fulfill({ json: { ok: true } });
@@ -54,13 +60,26 @@ try {
       }));
     }
   }, state);
-  await expect(idle.getByText(original + added, { exact: true })).toBeVisible();
+  await idle.getByText(original + added, { exact: true }).waitFor({ timeout: 30000 });
   // Give the idle tab's debounced save a chance to undo the other tab's work.
   await idle.waitForTimeout(800);
   assert.equal(savedText(), original + added);
   await idle.goto(url, { waitUntil: "domcontentloaded" });
-  await expect(idle.getByText(original + added, { exact: true })).toBeVisible();
+  await idle.getByText(original + added, { exact: true }).waitFor({ timeout: 30000 });
   console.log("PASS: idle tab, saved snapshot, and reopened note preserve the edit");
+
+  holdSaves = true;
+  await idle.getByText(original + added, { exact: true }).click();
+  await idle.keyboard.press("End");
+  await idle.keyboard.insertText(" recovered");
+  await expect.poll(() => failedSaves).toBeGreaterThan(0);
+  assert.equal(savedText(), original + added);
+  holdSaves = false;
+  await idle.goto(url, { waitUntil: "domcontentloaded" });
+  const restored = original + added + " recovered";
+  await idle.getByText(restored, { exact: true }).waitFor({ timeout: 30000 });
+  await expect.poll(savedText).toBe(restored);
+  console.log("PASS: reload after an unavailable save recovers and uploads the unsent draft");
 } finally {
   await browser.close();
 }

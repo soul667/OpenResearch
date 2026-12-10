@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { filterSuggestionItems } from "@blocknote/core";
 import { SuggestionMenu, VALID_LINK_PROTOCOLS } from "@blocknote/core/extensions";
 import { zh as blockNoteZh } from "@blocknote/core/locales";
@@ -211,8 +211,10 @@ import {
   type NoteFolder,
   type NoteFontStyle,
   type NotesExternalUpdateDetail,
+  type NotesStateRevision,
   type NotesSurfaceTheme,
 } from "./notesStore";
+import { loadPendingNoteEdits, restorePendingNoteEdits, storePendingNoteEdits } from "./pendingNoteEdits";
 
 const TOPBAR_DRAG_MIME = "application/x-orx-notes-topbar-action";
 const INTERNAL_NOTE_URL_PREFIX = "orx-note://";
@@ -370,6 +372,7 @@ function NoteEditorCanvas({
   onImportNote,
   onMoveBlockToNote,
   onPatchNote,
+  onFlushDraft,
   taskWriterRef,
   onCreateDatabaseRow,
   onPatchRowNote,
@@ -413,6 +416,7 @@ function NoteEditorCanvas({
       >
     >,
   ) => void;
+  onFlushDraft: () => void;
   taskWriterRef: React.RefObject<TaskIssueWriter | null>;
   onCreateDatabaseRow?: (databaseId: string, initialProps?: Record<string, unknown>) => string;
   onPatchRowNote?: (noteId: string, patch: { title?: string; props?: Record<string, unknown> }) => void;
@@ -605,15 +609,17 @@ function NoteEditorCanvas({
     }, 200);
   }, [editor]);
 
-  useEffect(() => {
-    return () => {
-      if (blockSyncTimerRef.current !== null) {
-        window.clearTimeout(blockSyncTimerRef.current);
-        blockSyncTimerRef.current = null;
-        onPatchNoteRef.current({ blocks: editor.document as unknown as NoteBlockLike[] });
-      }
+  useLayoutEffect(() => {
+    const flushDraft = () => {
+      flushPendingBlockSync();
+      onFlushDraft();
     };
-  }, [editor]);
+    window.addEventListener("pagehide", flushDraft);
+    return () => {
+      window.removeEventListener("pagehide", flushDraft);
+      flushDraft();
+    };
+  }, [flushPendingBlockSync, onFlushDraft]);
 
   // Zero-remount hot sync when external MCP/SSE updates the active note's blocks
   useEffect(() => {
@@ -4154,47 +4160,113 @@ export function NotesTab({
   const foldersRef = useRef(folders);
   const activeNoteIdRef = useRef(activeNoteId);
   const syncedNotesRef = useRef<readonly KnowledgeNote[]>(notes);
+  const syncedFoldersRef = useRef(folders);
+  const revisionRef = useRef<NotesStateRevision | undefined>(undefined);
+  const lastNotesRequestRef = useRef(0);
+  const syncRetryRef = useRef(350);
+  const pendingPurgesRef = useRef(new Map<string, string | undefined>());
+  const syncInFlightRef = useRef(false);
   const syncGenerationRef = useRef(0);
   const taskWriterRef = useRef<TaskIssueWriter | null>(null);
   const syncTimerRef = useRef<number | null>(null);
   const hydratedRef = useRef(false);
+  const [pendingEdits] = useState(loadPendingNoteEdits);
 
   notesRef.current = notes;
   foldersRef.current = folders;
   activeNoteIdRef.current = activeNoteId;
 
-  const scheduleServerSync = useCallback(() => {
+  const flushPendingNoteEdits = useCallback(() => {
+    if (hydratedRef.current) {
+      for (const [id, edit] of pendingEdits) {
+        const draft = notesRef.current.find((note) => note.id === id && !note.deletedAt);
+        if (draft) pendingEdits.set(id, { ...edit, draft });
+        else pendingEdits.delete(id);
+      }
+    }
+    storePendingNoteEdits(pendingEdits);
+  }, [pendingEdits]);
+
+  const flushDraftStorage = useCallback(() => {
+    flushScheduledNotesSave();
+    flushPendingNoteEdits();
+  }, [flushPendingNoteEdits]);
+
+  const scheduleServerSync = useCallback(function scheduleServerSync(delay = 350) {
     if (!hydratedRef.current) return;
     if (syncTimerRef.current !== null) {
       window.clearTimeout(syncTimerRef.current);
     }
     syncTimerRef.current = window.setTimeout(() => {
       syncTimerRef.current = null;
+      if (syncInFlightRef.current) {
+        scheduleServerSync();
+        return;
+      }
       const generation = ++syncGenerationRef.current;
+      flushPendingNoteEdits();
       const pending = notesRef.current;
-      void syncRemoteKnowledgeNotes({ folders: foldersRef.current, notes: pending }).then(async (result) => {
+      const sentEdits = new Map(pendingEdits);
+      const pendingFolders = foldersRef.current;
+      const revision = revisionRef.current;
+      const purges = [...pendingPurgesRef.current].filter(([id]) => !pending.some((note) => note.id === id));
+      const deletedNoteIds = purges.filter(([id, baseline]) => baseline !== undefined && revision?.notes[id] === baseline)
+        .map(([id]) => id);
+      syncInFlightRef.current = true;
+      void syncRemoteKnowledgeNotes({ folders: pendingFolders, notes: pending }, {
+        baselineNotes: syncedNotesRef.current,
+        revision,
+        deletedNoteIds,
+      }).then(async (result) => {
         if (generation !== syncGenerationRef.current) return;
-        if (result === "saved") {
+        if (result.status === "saved") {
           syncedNotesRef.current = pending;
-        } else if (result === "conflict") {
+          syncedFoldersRef.current = pendingFolders;
+          revisionRef.current = result.revision;
+          lastNotesRequestRef.current = result.requestOrder;
+          syncRetryRef.current = 350;
+          for (const [id, sent] of sentEdits) {
+            const edit = pendingEdits.get(id);
+            if (edit?.draft === sent.draft) pendingEdits.delete(id);
+            else if (edit) pendingEdits.set(id, { ...edit, baseline: sent.draft });
+          }
+          flushPendingNoteEdits();
+          for (const [id, baseline] of purges) {
+            if (pendingPurgesRef.current.get(id) === baseline) pendingPurgesRef.current.delete(id);
+          }
+          for (const [id, baseline] of pendingPurgesRef.current) {
+            if (baseline === undefined && result.revision?.notes[id] && !revision?.notes[id]) {
+              pendingPurgesRef.current.set(id, result.revision.notes[id]);
+            }
+          }
+        } else if (result.status === "conflict") {
           const remote = await fetchRemoteKnowledgeNotes();
-          if (remote && generation === syncGenerationRef.current) {
+          if (generation !== syncGenerationRef.current) return;
+          if (remote) {
             window.dispatchEvent(new CustomEvent<NotesExternalUpdateDetail>(NOTES_EXTERNAL_UPDATE_EVENT, {
               detail: { ...remote, targetNoteId: "*" },
             }));
+            return;
           }
         }
-      });
-    }, 350);
-  }, []);
+        if (result.status !== "saved") {
+          syncRetryRef.current = Math.min(syncRetryRef.current * 2, 8_000);
+          scheduleServerSync(syncRetryRef.current);
+        }
+      }).finally(() => { syncInFlightRef.current = false; });
+    }, delay);
+  }, [flushPendingNoteEdits, pendingEdits]);
 
   useEffect(() => {
     let cancelled = false;
-    const applyRemote = (snapshot: Pick<NotesExternalUpdateDetail, "notes" | "folders">) => {
+    const applyRemote = (snapshot: Omit<NotesExternalUpdateDetail, "targetNoteId">) => {
+      if (revisionRef.current && !snapshot.revision) return;
+      if (snapshot.requestOrder !== undefined && snapshot.requestOrder <= lastNotesRequestRef.current) return;
+      if (snapshot.requestOrder !== undefined) lastNotesRequestRef.current = snapshot.requestOrder;
       ++syncGenerationRef.current;
       const baseline = syncedNotesRef.current;
       const byId = new Map(baseline.map((note) => [note.id, note]));
-      const remote = snapshot.notes.map((note) => {
+      const remote = snapshot.revision ? snapshot.notes : snapshot.notes.map((note) => {
         const known = byId.get(note.id);
         return known && known.updatedAt > note.updatedAt ? known : note;
       });
@@ -4205,8 +4277,29 @@ export function NotesTab({
       const local = canvas && pendingBlocks ? current.map((note) => note.id === canvas.noteId
         ? { ...note, blocks: pendingBlocks }
         : note) : current;
-      const incoming = rebasePendingNotes(baseline, local, remote);
+      const recovery = hydratedRef.current ? { baseline, local }
+        : restorePendingNoteEdits(pendingEdits, baseline, local);
+      let incoming = rebasePendingNotes(recovery.baseline, recovery.local, remote);
+      const journalIds = new Set(pendingEdits.keys());
+      if (pendingBlocks && canvas) journalIds.add(canvas.noteId);
+      for (const id of journalIds) {
+        const base = remote.find((note) => note.id === id) ?? null;
+        const draft = incoming.find((note) => note.id === id);
+        if (!draft || draft === base) pendingEdits.delete(id);
+        else pendingEdits.set(id, { baseline: base, draft });
+      }
+      for (const [id, version] of pendingPurgesRef.current) {
+        if (remote.some((note) => note.id === id) && snapshot.revision?.notes[id] === version) {
+          incoming = incoming.filter((note) => note.id !== id);
+        } else {
+          pendingPurgesRef.current.delete(id);
+        }
+      }
+      const pendingFolders = JSON.stringify(syncedFoldersRef.current) === JSON.stringify(snapshot.folders) &&
+        JSON.stringify(foldersRef.current) !== JSON.stringify(snapshot.folders) ? foldersRef.current : snapshot.folders;
       syncedNotesRef.current = remote;
+      syncedFoldersRef.current = snapshot.folders;
+      revisionRef.current = snapshot.revision;
       const curId = activeNoteIdRef.current;
       const prevActive = local.find((note) => note.id === curId);
       const nextActive = incoming.find((note) => note.id === curId);
@@ -4216,12 +4309,13 @@ export function NotesTab({
 
       hydratedRef.current = true;
       notesRef.current = incoming;
-      foldersRef.current = snapshot.folders;
+      flushPendingNoteEdits();
+      foldersRef.current = pendingFolders;
       saveKnowledgeNotes(incoming);
-      saveNoteFolders(snapshot.folders);
+      saveNoteFolders(pendingFolders);
       setNotes(incoming);
-      setFolders(snapshot.folders);
-      if (incoming !== remote) scheduleServerSync();
+      setFolders(pendingFolders);
+      if (incoming !== remote || pendingFolders !== snapshot.folders) scheduleServerSync();
       if (activeBlocksChanged) setRemoteRevision((r) => r + 1);
       if (!initialDeepLinkConsumedRef.current && initialParsedRef?.noteId &&
           incoming.some((note) => note.id === initialParsedRef.noteId)) {
@@ -4239,46 +4333,76 @@ export function NotesTab({
     };
 
     const generation = syncGenerationRef.current;
-    void fetchRemoteKnowledgeNotes().then((remote) => {
+    const hydrate = async (retryDelay = 350) => {
+      const remote = await fetchRemoteKnowledgeNotes();
       if (cancelled || generation !== syncGenerationRef.current) return;
-      if (remote && (remote.notes.length > 0 || remote.folders.length > 0)) {
+      if (!remote) {
+        syncTimerRef.current = window.setTimeout(() => {
+          syncTimerRef.current = null;
+          if (!cancelled && generation === syncGenerationRef.current) {
+            void hydrate(Math.min(retryDelay * 2, 8_000));
+          }
+        }, retryDelay);
+        return;
+      }
+      if (remote.exists || remote.notes.length > 0 || remote.folders.length > 0) {
         applyRemote(remote);
       } else {
+        revisionRef.current = remote.revision;
+        lastNotesRequestRef.current = remote.requestOrder ?? 0;
+        syncedNotesRef.current = remote.notes;
+        syncedFoldersRef.current = remote.folders;
         hydratedRef.current = true;
         if (notesRef.current.length > 0 || foldersRef.current.length > 0) scheduleServerSync();
       }
-    });
+    };
+    void hydrate();
     const onExternalNotesUpdate = (event: Event) => {
       const detail = (event as CustomEvent<NotesExternalUpdateDetail>).detail;
-      if (detail && Array.isArray(detail.notes)) applyRemote(detail);
+      if (detail && Array.isArray(detail.notes)) {
+        event.preventDefault();
+        applyRemote(detail);
+      }
     };
+    window.addEventListener("pagehide", flushDraftStorage);
     window.addEventListener(NOTES_EXTERNAL_UPDATE_EVENT, onExternalNotesUpdate);
     return () => {
       cancelled = true;
       ++syncGenerationRef.current;
-      flushScheduledNotesSave();
+      flushDraftStorage();
+      window.removeEventListener("pagehide", flushDraftStorage);
       window.removeEventListener(NOTES_EXTERNAL_UPDATE_EVENT, onExternalNotesUpdate);
       if (syncTimerRef.current !== null) {
         window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
       }
     };
-  }, [initialParsedRef, owner.api, scheduleServerSync]);
+  }, [flushDraftStorage, flushPendingNoteEdits, initialParsedRef, owner.api, pendingEdits, scheduleServerSync]);
 
   const commitNotes = useCallback(
     (updater: (cur: KnowledgeNote[]) => KnowledgeNote[], debounceLocalSave = false) => {
-      setNotes((cur) => {
-        const next = updater(cur);
-        notesRef.current = next;
-        if (debounceLocalSave) {
-          scheduleSaveKnowledgeNotes(next, 260);
-        } else {
-          saveKnowledgeNotes(next);
+      const current = notesRef.current;
+      const next = updater(current);
+      if (next === current) return;
+      const previous = new Map(current.map((note) => [note.id, note]));
+      for (const draft of next) {
+        const before = previous.get(draft.id);
+        if (before && (before.blocks !== draft.blocks || before.title !== draft.title)) {
+          const existing = pendingEdits.get(draft.id);
+          const baseline = existing ? existing.baseline : syncedNotesRef.current.find((note) => note.id === draft.id) ?? before;
+          pendingEdits.set(draft.id, { baseline, draft });
         }
-        scheduleServerSync();
-        return next;
-      });
+      }
+      notesRef.current = next;
+      if (debounceLocalSave) {
+        scheduleSaveKnowledgeNotes(next, 260);
+      } else {
+        saveKnowledgeNotes(next);
+      }
+      scheduleServerSync();
+      setNotes(next);
     },
-    [scheduleServerSync],
+    [pendingEdits, scheduleServerSync],
   );
 
   const updateTaskIssues = useCallback((noteId: string, blockId: string, update: UpdateTaskIssues) => {
@@ -4348,6 +4472,7 @@ export function NotesTab({
         parentId,
         ...(title ? { title } : {}),
       });
+      pendingEdits.set(created.id, { baseline: null, draft: created });
       notesRef.current = next;
       saveKnowledgeNotes(next);
       setNotes(next);
@@ -4363,7 +4488,7 @@ export function NotesTab({
       scheduleServerSync();
       return created.id;
     },
-    [scheduleServerSync, selectNote],
+    [pendingEdits, scheduleServerSync, selectNote],
   );
 
   const handleDuplicateNote = useCallback(
@@ -4444,6 +4569,7 @@ export function NotesTab({
 
   const handlePurgeNote = useCallback(
     (id: string) => {
+      pendingPurgesRef.current.set(id, revisionRef.current?.notes[id]);
       const next = deleteKnowledgeNote(notesRef.current, id);
       notesRef.current = next;
       saveKnowledgeNotes(next);
@@ -4455,7 +4581,11 @@ export function NotesTab({
   );
 
   const handleEmptyTrash = useCallback(() => {
-    const next = emptyNotesTrash(notesRef.current);
+    const current = notesRef.current;
+    for (const note of getTrashedNotes(current)) {
+      pendingPurgesRef.current.set(note.id, revisionRef.current?.notes[note.id]);
+    }
+    const next = emptyNotesTrash(current);
     notesRef.current = next;
     saveKnowledgeNotes(next);
     setNotes(next);
@@ -4753,6 +4883,7 @@ export function NotesTab({
               }}
               historyModalOpen={historyModalOpen}
               onSetHistoryModalOpen={setHistoryModalOpen}
+              onFlushDraft={flushDraftStorage}
               onPatchNote={(patch) => {
                 const isBlocksOnly =
                   patch.blocks !== undefined && Object.keys(patch).length === 1;

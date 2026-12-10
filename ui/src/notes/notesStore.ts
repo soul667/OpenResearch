@@ -952,34 +952,66 @@ export function rebasePendingNotes(
   const rebased = remote.map((note) => {
     const base = before.get(note.id);
     const draft = drafts.get(note.id);
-    if (!draft || note.locked || note.deletedAt || draft === base) return note;
-    if (!base) {
-      if (draft.updatedAt <= note.updatedAt) return note;
-      changed = true;
-      return draft;
+    if (!base || !draft || draft === base || (note.locked && !base.locked) ||
+        (note.deletedAt && note.deletedAt !== base.deletedAt)) return note;
+
+    const next = { ...note };
+    const fields = [
+      "title", "folderId", "parentId", "kind", "databaseId", "props", "database", "deletedAt",
+      "icon", "cover", "pinned", "tags", "fullWidth", "smallText", "fontStyle", "locked", "comments",
+    ] as const;
+    let metadataChanged = false;
+    for (const key of fields) {
+      const previous = JSON.stringify(base[key]);
+      if (JSON.stringify(draft[key]) !== previous && JSON.stringify(note[key]) === previous) {
+        Object.assign(next, { [key]: draft[key] });
+        metadataChanged = true;
+      }
     }
 
-    const title = draft.title !== base.title && note.title === base.title ? draft.title : note.title;
     const remoteBlocks = preservePendingPaperBodies(base.blocks, draft.blocks, preservePendingTaskBodies(base.blocks, draft.blocks, note.blocks));
     const blocks = rebaseNoteBlocks(base.blocks, draft.blocks, remoteBlocks);
-    if (title === note.title && blocks === note.blocks) return note;
+    if (!metadataChanged && blocks === note.blocks) return note;
     changed = true;
-    return { ...note, title, blocks, updatedAt: Math.max(Date.now(), note.updatedAt + 1) };
+    return { ...next, blocks, updatedAt: Math.max(Date.now(), note.updatedAt + 1) };
   });
   return changed ? [...created, ...rebased] : remote;
 }
 
+export interface NotesStateRevision {
+  notes: Record<string, string>;
+  folders: string;
+}
+
+interface NotesSnapshot {
+  folders: NoteFolder[];
+  notes: KnowledgeNote[];
+  exists?: boolean;
+  revision?: NotesStateRevision;
+  requestOrder?: number;
+}
+
+let notesRequestOrder = 0;
+
+type NotesSyncResult =
+  | { status: "saved"; revision?: NotesStateRevision; requestOrder: number }
+  | { status: "conflict" | "unavailable" };
+
 /** Dev-bridge persistence helpers (gracefully fall back to /api/notes when running under full `orx`). */
 export async function fetchRemoteKnowledgeNotes(
   apiFallback?: () => Promise<{ folders: NoteFolder[]; notes: KnowledgeNote[] }>,
-): Promise<{ folders: NoteFolder[]; notes: KnowledgeNote[] } | null> {
+): Promise<NotesSnapshot | null> {
+  const requestOrder = ++notesRequestOrder;
   try {
     const devRes = await fetch("/__notes/state", { cache: "no-store" });
     if (devRes.ok) {
       const ct = devRes.headers.get("content-type") ?? "";
       if (ct.includes("application/json")) {
-        const data = (await devRes.json()) as { folders?: unknown[]; notes?: unknown[] };
+        const data = (await devRes.json()) as { folders?: unknown[]; notes?: unknown[] } & Pick<NotesSnapshot, "exists" | "revision">;
         return {
+          exists: data.exists,
+          revision: data.revision,
+          requestOrder,
           folders: Array.isArray(data.folders)
             ? data.folders.map(normalizeNoteFolder).filter((x): x is NoteFolder => x !== null)
             : [],
@@ -996,6 +1028,7 @@ export async function fetchRemoteKnowledgeNotes(
     try {
       const remote = await apiFallback();
       return {
+        requestOrder,
         folders: remote.folders.map(normalizeNoteFolder).filter((x): x is NoteFolder => x !== null),
         notes: remote.notes.map(normalizeKnowledgeNote).filter((x): x is KnowledgeNote => x !== null),
       };
@@ -1008,34 +1041,50 @@ export async function fetchRemoteKnowledgeNotes(
 
 export async function syncRemoteKnowledgeNotes(
   payload: { folders: NoteFolder[]; notes: KnowledgeNote[] },
+  options?: {
+    revision?: NotesStateRevision;
+    baselineNotes: readonly KnowledgeNote[];
+    deletedNoteIds?: readonly string[];
+  },
   apiFallback?: (body: { folders: NoteFolder[]; notes: KnowledgeNote[] }) => Promise<unknown>,
-): Promise<"saved" | "conflict" | "unavailable"> {
+): Promise<NotesSyncResult> {
   const compactPayload = {
     folders: payload.folders,
     notes: compactNotesForStorage(payload.notes),
   };
+  const baseline = options?.revision;
+  const before = new Map(options?.baselineNotes.map((note) => [note.id, note]));
+  const body = baseline ? {
+    ...compactPayload,
+    baseline,
+    updatedNoteIds: payload.notes.filter((note) => before.get(note.id) !== note).map((note) => note.id),
+    deletedNoteIds: options?.deletedNoteIds ?? [],
+  } : compactPayload;
   try {
     const devRes = await fetch("/__notes/state", {
       method: "PUT",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(compactPayload),
+      body: JSON.stringify(body),
     });
+    if (devRes.status === 409) return { status: "conflict" };
     if (devRes.ok && (devRes.headers.get("content-type") ?? "").includes("application/json")) {
-      const result = (await devRes.json()) as { mergedExternal?: boolean };
-      return result.mergedExternal === true ? "conflict" : "saved";
+      const result = (await devRes.json()) as { mergedExternal?: boolean; revision?: NotesStateRevision };
+      if (result.mergedExternal) return { status: "conflict" };
+      // A read started before this write was confirmed can still contain its old baseline.
+      return { status: "saved", revision: result.revision, requestOrder: ++notesRequestOrder };
     }
   } catch {
-    // Fall through to backend API
+    // Fall through to backend API.
   }
-  if (apiFallback) {
+  if (apiFallback && !baseline) {
     try {
       await apiFallback(compactPayload);
-      return "saved";
+      return { status: "saved", requestOrder: ++notesRequestOrder };
     } catch {
-      // Offline / dev fallback keeps localStorage as truth
+      // Offline / dev fallback keeps localStorage as truth.
     }
   }
-  return "unavailable";
+  return { status: "unavailable" };
 }
 
 export const MEDIA_ASSET_NOTE_ID = "note_media_assets";
@@ -1049,9 +1098,7 @@ export interface MediaAssetInput {
   sourceLabel?: string;
 }
 
-export interface NotesExternalUpdateDetail {
-  notes: KnowledgeNote[];
-  folders: NoteFolder[];
+export interface NotesExternalUpdateDetail extends NotesSnapshot {
   targetNoteId: string;
 }
 
@@ -1182,37 +1229,42 @@ export async function collectMediaAssetToNotes(
   asset: MediaAssetInput,
   mode: "inbox" | "active" = "inbox",
 ): Promise<{ targetNote: KnowledgeNote; duplicate: boolean }> {
-  const remote = await fetchRemoteKnowledgeNotes();
-  const baseNotes =
-    remote && (remote.notes.length > 0 || remote.folders.length > 0)
-      ? remote.notes
-      : loadKnowledgeNotes();
-  const baseFolders =
-    remote && (remote.notes.length > 0 || remote.folders.length > 0)
-      ? remote.folders
-      : loadNoteFolders();
-
   const targetId = mode === "active" ? loadActiveNoteId() : null;
-  const result = appendMediaAssetToNotes(baseNotes, asset, targetId);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const remote = await fetchRemoteKnowledgeNotes();
+    if (!remote && attempt > 0) continue;
+    const useRemote = remote && (remote.exists === true || remote.notes.length > 0 || remote.folders.length > 0);
+    const baseNotes = useRemote ? remote.notes : loadKnowledgeNotes();
+    const folders = useRemote ? remote.folders : loadNoteFolders();
+    const result = appendMediaAssetToNotes(baseNotes, asset, targetId);
+    if (result.duplicate) return result;
 
-  if (!result.duplicate) {
-    saveKnowledgeNotes(result.notes);
-    saveNoteFolders(baseFolders);
-    await syncRemoteKnowledgeNotes({ folders: baseFolders, notes: result.notes });
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(
-        new CustomEvent<NotesExternalUpdateDetail>(NOTES_EXTERNAL_UPDATE_EVENT, {
-          detail: {
-            notes: result.notes,
-            folders: baseFolders,
-            targetNoteId: result.targetNote.id,
-          },
-        }),
-      );
+    const save = remote ? await syncRemoteKnowledgeNotes({ folders, notes: result.notes }, {
+      baselineNotes: useRemote ? baseNotes : [],
+      revision: remote.revision,
+    }) : undefined;
+    if (save?.status === "conflict") continue;
+    if (save?.status === "unavailable" && remote?.revision) break;
+
+    const unclaimed = typeof window === "undefined" || window.dispatchEvent(
+      new CustomEvent<NotesExternalUpdateDetail>(NOTES_EXTERNAL_UPDATE_EVENT, {
+        cancelable: true,
+        detail: {
+          notes: result.notes,
+          folders,
+          revision: save?.status === "saved" ? save.revision : undefined,
+          requestOrder: save?.status === "saved" ? save.requestOrder : undefined,
+          targetNoteId: result.targetNote.id,
+        },
+      }),
+    );
+    if (unclaimed) {
+      saveKnowledgeNotes(result.notes);
+      saveNoteFolders(folders);
     }
+    return result;
   }
-
-  return { targetNote: result.targetNote, duplicate: result.duplicate };
+  throw new Error("笔记保存时发生冲突，请重新收藏。");
 }
 
 /* ============================================================================

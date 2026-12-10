@@ -79,10 +79,18 @@ import {
   findLatexCompletions,
 } from "../src/notes/latexCompletions.ts";
 import {
+  appendChatAssistantOutput,
   buildSideChatTree,
+  CHAT_ASSISTANT_OUTPUT_LIMIT,
+  CHAT_PANE_LIMITS,
+  DEFAULT_CHAT_PANE_LAYOUT,
   extractLatestAssistantMarkdown,
   extractMessageAnnotations,
   extractOpenResearchChatRef,
+  normalizeChatPaneLayout,
+  parseChatAssistantOutputs,
+  resolveChatPaneWidths,
+  serializeChatAssistantOutputs,
 } from "../src/notes/chatEmbedHelpers.ts";
 import {
   alphaXivAbsUrl,
@@ -99,6 +107,7 @@ import {
   exportNoteToLatex,
   buildNoteShareBundle,
   normalizeKnowledgeNote,
+  rebasePendingNotes,
   parseNoteShareBundle,
   extractPaperAcademicDigest,
   buildSummaryNoteBlocks,
@@ -1640,4 +1649,103 @@ test("notesSearch CJK ranking, Soft-Delete Trash, and notesDatabase Pratt formul
   );
   assert.equal(hits.length, 1);
   assert.equal(hits[0].matchedBlockId, "b1");
+});
+
+test("chat pane layout normalizes stored percentages and resolves resizable columns", () => {
+  assert.deepEqual(normalizeChatPaneLayout(0, 0), DEFAULT_CHAT_PANE_LAYOUT);
+  assert.deepEqual(normalizeChatPaneLayout(undefined, undefined), DEFAULT_CHAT_PANE_LAYOUT);
+  assert.deepEqual(normalizeChatPaneLayout(0.5, 0.3), { main: 0.5, map: 0.3 });
+  assert.deepEqual(normalizeChatPaneLayout(0.01, 0.99), { main: 0.1, map: 0.7 });
+
+  const full = resolveChatPaneWidths({ main: 0.45, map: 0.3 }, 1200, false, false);
+  assert.equal(full.mainPx, 1200);
+  assert.equal(full.mapPx, 0);
+  assert.equal(full.handlesPx, 0);
+
+  const two = resolveChatPaneWidths({ main: 0.5, map: 0.3 }, 1000, true, false);
+  assert.equal(two.handlesPx, CHAT_PANE_LIMITS.dividerPx);
+  assert.equal(two.mainPx + two.mapPx + two.handlesPx, 1000);
+  assert.equal(two.mainPx, 500);
+  assert.equal(two.mapPx, 495);
+
+  const three = resolveChatPaneWidths({ main: 0.4, map: 0.3 }, 1200, true, true);
+  assert.equal(three.handlesPx, CHAT_PANE_LIMITS.dividerPx * 2);
+  assert.equal(three.mainPx, 480);
+  assert.equal(three.mapPx, 360);
+  assert.equal(three.mainPx + three.mapPx + three.sidePx + three.handlesPx, 1200);
+
+  const narrow = resolveChatPaneWidths({ main: 0.5, map: 0.4 }, 600, true, true);
+  assert.equal(narrow.mainPx + narrow.mapPx + narrow.sidePx + narrow.handlesPx, 600);
+  assert.ok(narrow.sidePx >= 0);
+});
+
+test("chat assistant saved outputs parse, dedupe the newest reply, and cap the list", () => {
+  assert.deepEqual(parseChatAssistantOutputs(""), []);
+  assert.deepEqual(parseChatAssistantOutputs("not json"), []);
+  assert.deepEqual(
+    parseChatAssistantOutputs('[{"id":"a","text":" 结论一 ","createdAt":1},{"id":"b","text":"","createdAt":2}]'),
+    [{ id: "a", text: "结论一", createdAt: 1 }],
+  );
+  assert.deepEqual(parseChatAssistantOutputs('[{"text":"x"}]'), [{ id: "out-0", text: "x", createdAt: 0 }]);
+
+  const first = appendChatAssistantOutput("", "结论 A", 1000);
+  assert.deepEqual(parseChatAssistantOutputs(first), [{ id: parseChatAssistantOutputs(first)[0].id, text: "结论 A", createdAt: 1000 }]);
+  const same = appendChatAssistantOutput(first, "结论 A", 2000);
+  assert.equal(same, first);
+  const second = appendChatAssistantOutput(first, "结论 B", 3000);
+  assert.deepEqual(parseChatAssistantOutputs(second).map((item) => item.text), ["结论 B", "结论 A"]);
+
+  const many = Array.from({ length: CHAT_ASSISTANT_OUTPUT_LIMIT + 3 }, (_, i) => ({
+    id: `i${i}`,
+    text: `t${i}`,
+    createdAt: i,
+  }));
+  assert.equal(parseChatAssistantOutputs(serializeChatAssistantOutputs(many)).length, CHAT_ASSISTANT_OUTPUT_LIMIT);
+});
+
+test("an incoming snapshot preserves local note creation and a new task list", () => {
+  const paragraph = (id, content) => ({ id, type: "paragraph", content });
+  const first = paragraph("first", "Before");
+  const second = paragraph("second", "Original");
+  const { created: baseline } = createKnowledgeNote([], {
+    id: "existing", title: "Original title", blocks: [first, second],
+  });
+  const taskList = {
+    id: "new-task-list", type: "widget",
+    props: { componentId: "bug-ledger", propsJson: "{}" },
+  };
+  const { created: newNote } = createKnowledgeNote([], { id: "new", title: "New draft" });
+  const local = { ...baseline, blocks: [first, taskList, second] };
+  const remoteSecond = paragraph("second", "Remote edit");
+  const remote = { ...baseline, title: "Remote title", blocks: [first, remoteSecond] };
+  const merged = rebasePendingNotes([baseline], [newNote, local], [remote]);
+  assert.equal(merged[0], newNote);
+  assert.equal(merged[1].title, "Remote title");
+  assert.deepEqual(merged[1].blocks, [first, taskList, remoteSecond]);
+  const deleted = [newNote];
+  assert.equal(rebasePendingNotes([baseline, newNote], [local, newNote], deleted), deleted);
+});
+
+test("incoming edits preserve pending text inside the same toggle or nested child", () => {
+  const text = (value) => [{ type: "text", text: value, styles: {} }];
+  const toggle = (heading, child) => ({
+    id: "toggle",
+    type: "toggleListItem",
+    content: text(heading),
+    children: [
+      { id: "child", type: "paragraph", content: text(child) },
+      { id: "attachment", type: "image", props: { url: "/photo.png" } },
+    ],
+  });
+  const { created: base } = createKnowledgeNote([], {
+    id: "note", title: "Original", blocks: [toggle("Heading", "Child")],
+  });
+  const local = { ...base, blocks: [toggle("Heading local", "My child")] };
+  const incoming = { ...base, title: "Remote", blocks: [toggle("Remote Heading", "Their child")] };
+  const [merged] = rebasePendingNotes([base], [local], [incoming]);
+  assert.equal(merged.title, incoming.title);
+  assert.equal(merged.blocks[0].content[0].text, "Remote Heading local");
+  assert.equal(merged.blocks[0].children[0].content[0].text, "My child");
+  assert.deepEqual(merged.blocks[0].children[1], local.blocks[0].children[1]);
+  assert.ok(merged.updatedAt > incoming.updatedAt);
 });

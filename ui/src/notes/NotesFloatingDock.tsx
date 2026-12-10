@@ -7,6 +7,7 @@ import {
   GripHorizontal,
   Maximize2,
   Minus,
+  MoveDiagonal2,
   PictureInPicture2,
   X,
 } from "lucide-react";
@@ -18,6 +19,30 @@ import { extractPaperAcademicDigest, fetchPaperOverviewCached } from "./PaperCit
 import { useNoteComponents } from "./widgetStore";
 
 const STANDALONE_PROPS_PREFIX = "orx-floating-widget-props:";
+const DOCK_GEOMETRY_KEY = "orx:notes-floating-dock-geometry";
+
+function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return fallback;
+  return Math.min(max, Math.max(min, number));
+}
+
+function loadDockGeometry(): { right: number; bottom: number; width: number; height: number } | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(DOCK_GEOMETRY_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return {
+      right: clampNumber(parsed.right, 8, Math.max(8, window.innerWidth - 220), 20),
+      bottom: clampNumber(parsed.bottom, 8, Math.max(8, window.innerHeight - 80), 20),
+      width: clampNumber(parsed.width, 300, 820, 420),
+      height: clampNumber(parsed.height, 220, 720, 340),
+    };
+  } catch {
+    return null;
+  }
+}
 
 function parseJsonSafe(raw: string, fallback: Record<string, unknown>): Record<string, unknown> {
   try {
@@ -54,10 +79,17 @@ export function NotesFloatingDock({
   onOpenSessionInMain?: (sessionId: string, projectId?: string) => void;
 }) {
   const { components } = useNoteComponents();
+  const initialGeometry = useMemo(() => loadDockGeometry(), []);
   const [minimized, setMinimized] = useState(false);
   const [expandedLarge, setExpandedLarge] = useState(false);
-  const [pos, setPos] = useState<{ right: number; bottom: number }>({ right: 20, bottom: 20 });
-  const [size, setSize] = useState<{ width: number; height: number }>({ width: 420, height: 340 });
+  const [pos, setPos] = useState<{ right: number; bottom: number }>({
+    right: initialGeometry?.right ?? 20,
+    bottom: initialGeometry?.bottom ?? 20,
+  });
+  const [size, setSize] = useState<{ width: number; height: number }>({
+    width: initialGeometry?.width ?? 420,
+    height: initialGeometry?.height ?? 340,
+  });
   const [localPropsById, setLocalPropsById] = useState<Record<string, Record<string, unknown>>>({});
   const [paperMdCache, setPaperMdCache] = useState<Record<string, string>>({});
   const boxRef = useRef<HTMLDivElement>(null);
@@ -68,6 +100,20 @@ export function NotesFloatingDock({
       dragCleanupRef.current?.();
     };
   }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(
+          DOCK_GEOMETRY_KEY,
+          JSON.stringify({ ...pos, ...size }),
+        );
+      } catch {
+        // Ignore storage errors.
+      }
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [pos, size]);
 
   const activeItem = useMemo(
     () => items.find((i) => i.id === activeId) ?? items[items.length - 1] ?? null,
@@ -130,8 +176,12 @@ export function NotesFloatingDock({
     [pos.bottom, pos.right],
   );
 
-  const startResizeCorner = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
+  type ResizeAxis =
+    | "top" | "bottom" | "left" | "right"
+    | "top-left" | "top-right" | "bottom-left" | "bottom-right";
+
+  const startResize = useCallback(
+    (axis: ResizeAxis) => (e: React.PointerEvent<HTMLDivElement>) => {
       e.preventDefault();
       e.stopPropagation();
       dragCleanupRef.current?.();
@@ -139,11 +189,45 @@ export function NotesFloatingDock({
       const startY = e.clientY;
       const startW = size.width;
       const startH = size.height;
+      const startRight = pos.right;
+      const startBottom = pos.bottom;
+      const growsLeft = axis.includes("left");
+      const growsRight = axis.includes("right");
+      const growsUp = axis === "top" || axis.includes("top-");
+      const growsDown = axis === "bottom" || axis.includes("bottom-");
 
       const onMove = (ev: PointerEvent) => {
-        const nextW = Math.max(300, Math.min(820, startW - (ev.clientX - startX)));
-        const nextH = Math.max(220, Math.min(720, startH - (ev.clientY - startY)));
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        let nextW = startW;
+        let nextH = startH;
+        let nextRight = startRight;
+        let nextBottom = startBottom;
+
+        if (growsLeft) {
+          nextW = Math.max(300, Math.min(820, startW - dx));
+        }
+        if (growsRight) {
+          const nextWTarget = Math.max(300, Math.min(820, startW + dx));
+          const delta = nextWTarget - startW;
+          // Use the room to the viewport right first; any remaining growth goes left.
+          const rightShift = delta > 0 ? Math.min(delta, Math.max(0, startRight - 8)) : delta;
+          nextW = nextWTarget;
+          nextRight = startRight - rightShift;
+        }
+        if (growsUp) {
+          nextH = Math.max(220, Math.min(720, startH - dy));
+        }
+        if (growsDown) {
+          const nextHTarget = Math.max(220, Math.min(720, startH + dy));
+          const delta = nextHTarget - startH;
+          const downShift = delta > 0 ? Math.min(delta, Math.max(0, startBottom - 8)) : delta;
+          nextH = nextHTarget;
+          nextBottom = startBottom - downShift;
+        }
+
         setSize({ width: Math.round(nextW), height: Math.round(nextH) });
+        setPos({ right: Math.round(nextRight), bottom: Math.round(nextBottom) });
       };
       const cleanup = () => {
         window.removeEventListener("pointermove", onMove);
@@ -156,7 +240,7 @@ export function NotesFloatingDock({
       window.addEventListener("pointerup", cleanup);
       window.addEventListener("pointercancel", cleanup);
     },
-    [size.height, size.width],
+    [pos.bottom, pos.right, size.height, size.width],
   );
 
   if (items.length === 0 || !activeItem) return null;
@@ -216,17 +300,68 @@ export function NotesFloatingDock({
         right: `${pos.right}px`,
         bottom: `${pos.bottom}px`,
         width: `${renderW}px`,
+        height: `${renderH}px`,
       }}
-      className="fixed z-40 flex flex-col overflow-hidden rounded-xl border border-border bg-background/98 text-text shadow-2xl backdrop-blur-xs"
+      className="fixed z-[45] flex flex-col overflow-hidden rounded-xl border border-border bg-background text-text shadow-2xl"
     >
-      {/* Top-Left Resize Corner Grip */}
       {!expandedLarge && (
-        <div
-          onPointerDown={startResizeCorner}
-          title="拖拽左上角调节悬浮窗大小"
-          aria-label="拖拽调节悬浮窗大小"
-          className="absolute start-0 top-0 z-30 h-3.5 w-3.5 cursor-nwse-resize"
-        />
+        <>
+          {/* Edge resize strips: every side resizes; right/bottom keep the opposite edge fixed. */}
+          <div
+            onPointerDown={startResize("left")}
+            title="拖拽左边缘调节宽度"
+            aria-label="拖拽左边缘调节宽度"
+            className="absolute inset-y-0 start-0 z-30 w-1.5 cursor-ew-resize"
+          />
+          <div
+            onPointerDown={startResize("top")}
+            title="拖拽上边缘调节高度"
+            aria-label="拖拽上边缘调节高度"
+            className="absolute inset-x-0 top-0 z-30 h-1.5 cursor-ns-resize"
+          />
+          <div
+            onPointerDown={startResize("right")}
+            title="拖拽右边缘调节宽度"
+            aria-label="拖拽右边缘调节宽度"
+            className="absolute inset-y-0 end-0 z-30 w-1.5 cursor-ew-resize"
+          />
+          <div
+            onPointerDown={startResize("bottom")}
+            title="拖拽下边缘调节高度"
+            aria-label="拖拽下边缘调节高度"
+            className="absolute inset-x-0 bottom-0 z-30 h-1.5 cursor-ns-resize"
+          />
+
+          {/* Corner grips: top-left and bottom-right are visible; the other two are hit areas. */}
+          <div
+            onPointerDown={startResize("top-left")}
+            title="拖拽左上角调节悬浮窗长宽"
+            aria-label="拖拽调节悬浮窗大小"
+            className="group/resize absolute start-0 top-0 z-40 flex h-5 w-5 cursor-nwse-resize items-center justify-center rounded-br-md rounded-tl-xl text-muted transition-colors hover:bg-surface hover:text-text"
+          >
+            <MoveDiagonal2 size={12} className="opacity-60 group-hover/resize:opacity-100" />
+          </div>
+          <div
+            onPointerDown={startResize("bottom-right")}
+            title="拖拽右下角调节悬浮窗长宽"
+            aria-label="拖拽右下角调节悬浮窗大小"
+            className="group/resize absolute bottom-0 end-0 z-40 flex h-5 w-5 cursor-nwse-resize items-center justify-center rounded-bl-md rounded-br-xl text-muted transition-colors hover:bg-surface hover:text-text"
+          >
+            <MoveDiagonal2 size={12} className="rotate-180 opacity-60 group-hover/resize:opacity-100" />
+          </div>
+          <div
+            onPointerDown={startResize("top-right")}
+            title="拖拽右上角调节悬浮窗长宽"
+            aria-label="拖拽右上角调节悬浮窗大小"
+            className="absolute end-0 top-0 z-40 h-4 w-4 cursor-nesw-resize"
+          />
+          <div
+            onPointerDown={startResize("bottom-left")}
+            title="拖拽左下角调节悬浮窗长宽"
+            aria-label="拖拽左下角调节悬浮窗大小"
+            className="absolute bottom-0 start-0 z-40 h-4 w-4 cursor-nesw-resize"
+          />
+        </>
       )}
 
       {/* Draggable Title & Multi-Item Tab Strip */}
@@ -315,8 +450,9 @@ export function NotesFloatingDock({
 
       {/* Active Floating Component Body */}
       <div
-        style={{ maxHeight: `${renderH}px` }}
-        className="min-h-0 flex-1 overflow-y-auto p-2.5"
+        className={`min-h-0 flex-1 p-2.5 ${
+          activeItem.kind === "chat" ? "flex flex-col overflow-hidden" : "overflow-y-auto"
+        }`}
       >
         {activeItem.kind === "widget" &&
           (() => {
@@ -370,12 +506,13 @@ export function NotesFloatingDock({
           })()}
 
         {activeItem.kind === "chat" && (
-          <div className="flex flex-col">
+          <div className="flex h-full min-h-0 flex-col">
             <EmbeddedChatPane
               key={activeItem.sessionId}
               sessionId={activeItem.sessionId}
               projectId={activeItem.projectId}
               heightPx={Math.max(200, renderH - 56)}
+              fillHeight
               editable
               onExtractMarkdown={() => {}}
               onOpenInMainPane={() =>

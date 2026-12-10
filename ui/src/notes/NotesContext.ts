@@ -1,6 +1,7 @@
 import { createContext } from "react";
 import type { HarnessId } from "../api";
 import type { UpdateTaskIssues } from "./bugLedgerModel";
+import type { UpdatePaperItems } from "./paperListModel";
 import type { TabOpenIntent } from "../tabPreview";
 
 export type NotesOpenFileHandler = (
@@ -67,6 +68,12 @@ export type FloatingDockItem =
       sourceBlockId?: string;
     };
 
+export interface NotesEmbeddedBranch {
+  sessionId: string;
+  projectId: string;
+  title: string;
+}
+
 export interface NotesHostContextValue {
   currentProjectId: string | null;
   currentSessionId: string | null;
@@ -77,7 +84,10 @@ export interface NotesHostContextValue {
   onOpenFile?: NotesOpenFileHandler;
   onPinFloatingItem?: (item: FloatingDockItem) => void;
   floatingItemIds?: ReadonlySet<string>;
+  publishEmbeddedBranch?: (noteId: string, branch: NotesEmbeddedBranch) => () => void;
+  getEmbeddedBranch?: (noteId: string) => NotesEmbeddedBranch | undefined;
   onUpdateTaskIssues?: (blockId: string, update: UpdateTaskIssues) => void;
+  onUpdatePaperItems?: (blockId: string, update: UpdatePaperItems) => void;
 }
 
 export const NotesHostContext = createContext<NotesHostContextValue>({

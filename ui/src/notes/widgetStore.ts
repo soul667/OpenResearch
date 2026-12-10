@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { createSharedEventSource, type SharedEventSourceHandle } from "../sharedEventSource";
 import {
   fetchRemoteKnowledgeNotes,
   NOTES_EXTERNAL_UPDATE_EVENT,
@@ -27,7 +28,7 @@ let snapshot: RegistrySnapshot = {
 };
 
 const listeners = new Set<() => void>();
-let activeEs: EventSource | null = null;
+let activeEs: SharedEventSourceHandle | null = null;
 let idleCloseTimer: ReturnType<typeof setTimeout> | null = null;
 let initialFetchDone = false;
 
@@ -118,39 +119,48 @@ function ensureRegistryConnected() {
   if (activeEs || typeof EventSource === "undefined") return;
 
   try {
-    const es = new EventSource("/__notes/events");
-    activeEs = es;
-    es.addEventListener("ready", () => {
-      if (!snapshot.sseConnected) {
-        snapshot = { ...snapshot, sseConnected: true };
-        emit();
-      }
-    });
-    es.onerror = () => {
-      if (snapshot.sseConnected) {
-        snapshot = { ...snapshot, sseConnected: false };
-        emit();
-      }
-    };
-    es.addEventListener("components", () => {
-      void refreshNoteComponents();
-    });
-    es.addEventListener("notes", () => {
-      void (async () => {
-        const remote = await fetchRemoteKnowledgeNotes();
-        if (!remote) return;
-        saveKnowledgeNotes(remote.notes);
-        saveNoteFolders(remote.folders);
-        window.dispatchEvent(
-          new CustomEvent<NotesExternalUpdateDetail>(NOTES_EXTERNAL_UPDATE_EVENT, {
-            detail: {
-              notes: remote.notes,
-              folders: remote.folders,
-              targetNoteId: "*",
-            },
-          }),
-        );
-      })();
+    activeEs = createSharedEventSource({
+      url: "/__notes/events",
+      eventNames: ["ready", "components", "notes"],
+      replayEvents: ["ready"],
+      onOpen: () => {
+        if (!snapshot.sseConnected) {
+          snapshot = { ...snapshot, sseConnected: true };
+          emit();
+        }
+      },
+      onError: () => {
+        if (snapshot.sseConnected) {
+          snapshot = { ...snapshot, sseConnected: false };
+          emit();
+        }
+      },
+      onEvent: (type) => {
+        if (type === "ready") {
+          if (!snapshot.sseConnected) {
+            snapshot = { ...snapshot, sseConnected: true };
+            emit();
+          }
+        } else if (type === "components") {
+          void refreshNoteComponents();
+        } else if (type === "notes") {
+          void (async () => {
+            const remote = await fetchRemoteKnowledgeNotes();
+            if (!remote) return;
+            saveKnowledgeNotes(remote.notes);
+            saveNoteFolders(remote.folders);
+            window.dispatchEvent(
+              new CustomEvent<NotesExternalUpdateDetail>(NOTES_EXTERNAL_UPDATE_EVENT, {
+                detail: {
+                  notes: remote.notes,
+                  folders: remote.folders,
+                  targetNoteId: "*",
+                },
+              }),
+            );
+          })();
+        }
+      },
     });
   } catch {
     // Ignore EventSource errors in restricted contexts

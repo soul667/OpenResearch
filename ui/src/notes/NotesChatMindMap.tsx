@@ -566,21 +566,28 @@ export const NotesChatMindMap = memo(function NotesChatMindMap({
       </div>
 
       {graphStyle === "outline" ? (
-        <div className="flex h-full flex-col gap-0.5 overflow-y-auto px-3 pb-3 pt-10 text-xs">
-          <div className="mb-1 flex items-center gap-1.5 rounded-md border border-border-variant bg-background/80 px-2.5 py-1.5 font-semibold text-text">
-            <span className={`h-1.5 w-1.5 rounded-full ${rootBusy ? "animate-pulse bg-accent-green" : "bg-text"}`} />
-            <span className="min-w-0 flex-1 truncate">{rootTitle || "主对话"}</span>
+        <div className="flex h-full flex-col gap-0.5 overflow-y-auto px-3 pb-3 pt-9 text-xs">
+          <div className="group/root mb-1 flex min-w-0 items-center gap-1.5 px-1 text-[10.5px] text-muted">
+            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${rootBusy ? "animate-pulse bg-accent-green" : "bg-border-strong"}`} />
+            <span className="shrink-0 font-medium text-subtext">主对话</span>
+            <span aria-hidden className="min-w-2 flex-1 border-t border-border-variant/50" />
             {editable && (
               <button
                 type="button"
                 onClick={() => void onCreateBranch(rootSessionId)}
                 title="从主对话新建分支"
-                className="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-subtext hover:bg-surface hover:text-text"
+                aria-label="从主对话新建分支"
+                className="flex h-4.5 w-4.5 shrink-0 cursor-pointer items-center justify-center rounded text-muted opacity-0 transition-opacity hover:bg-surface hover:text-text group-hover/root:opacity-100 focus-visible:opacity-100"
               >
-                <Plus size={11} />
+                <Plus size={10.5} />
               </button>
             )}
           </div>
+          {totalCount === 0 && (
+            <div className="rounded-md border border-dashed border-border-variant/70 px-2.5 py-3 text-center text-[10.5px] text-muted">
+              还没有分支。点右上角 + 从当前对话分叉。
+            </div>
+          )}
           {(() => {
             const renderOutlineRows = (
               items: readonly SideChatTreeNode<ChatSession>[],

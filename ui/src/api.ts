@@ -155,6 +155,12 @@ export interface Run {
 
 export class RejectedResponseError extends Error {}
 
+export class ChatTranscriptError extends RejectedResponseError {
+  constructor(readonly status: 401 | 403 | 404) {
+    super(`Chat transcript request failed (HTTP ${status})`);
+  }
+}
+
 export class LookTooSoonError extends RejectedResponseError {
   constructor(message: string, readonly notBefore: number) {
     super(message);
@@ -3328,15 +3334,19 @@ export function createApi(
       (r) => r.session,
     );
 
-  const getChatMessages = (sessionId: string, signal?: AbortSignal) =>
-    get<{ messages: ChatMessage[]; queued?: QueuedMessage[]; activeLeafId?: string | null }>(
-      `/api/chat/sessions/${sessionId}/messages`,
-      signal,
-    ).then((r) => ({
-      messages: r.messages,
-      queued: r.queued ?? [],
-      activeLeafId: r.activeLeafId ?? null,
-    }));
+  const getChatMessages = async (sessionId: string, signal?: AbortSignal) => {
+    const response = await fetch(`/api/chat/sessions/${encodeURIComponent(sessionId)}/messages`, { signal });
+    const redirectedToLogin = response.redirected && response.url &&
+      /^\/notedauth(?:\/|$)/.test(new URL(response.url).pathname);
+    if (response.status === 401 || redirectedToLogin) throw new ChatTranscriptError(401);
+    if (response.status === 403 || response.status === 404) throw new ChatTranscriptError(response.status);
+    const result = await json<{ messages: ChatMessage[]; queued?: QueuedMessage[]; activeLeafId?: string | null }>(response);
+    return {
+      messages: result.messages,
+      queued: result.queued ?? [],
+      activeLeafId: result.activeLeafId ?? null,
+    };
+  };
 
   /** Remove a still-parked message. */
   const cancelQueuedMessage = (sessionId: string, itemId: string) =>

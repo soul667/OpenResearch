@@ -36,7 +36,23 @@ const toBackend: ProxyOptions = {
     const asBackend = (proxyReq: ClientRequest, req: IncomingMessage) => {
       if (req.headers.origin === `http://${req.headers.host}`) proxyReq.setHeader("origin", backend);
     };
-    proxy.on("proxyReq", asBackend);
+    proxy.on("proxyReq", (proxyReq, req, res) => {
+      asBackend(proxyReq, req);
+      // Tear down the upstream socket when a client closes/aborts an SSE stream
+      // (e.g. /api/events), preventing leaked ESTAB/CLOSE-WAIT sockets to `orx`.
+      res.on("close", () => {
+        if (!res.writableEnded && !proxyReq.destroyed) {
+          proxyReq.destroy();
+        }
+      });
+    });
+    proxy.on("proxyRes", (proxyRes, _req, res) => {
+      res.on("close", () => {
+        if (!res.writableEnded && !proxyRes.destroyed) {
+          proxyRes.destroy();
+        }
+      });
+    });
     proxy.on("proxyReqWs", asBackend);
   },
 };

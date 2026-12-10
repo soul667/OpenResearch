@@ -58,6 +58,10 @@ import { copyToClipboard } from "../clipboard";
 import { LitSourceLogo } from "../components/LitSourceLogo";
 import { Button, IconButton, showAlert, Tooltip } from "../components/ui";
 import { useMachines } from "../machineSelection";
+import { m } from "../paraglide/messages.js";
+import { useWorkspace } from "../workspace";
+import { CopyAiPromptDialog } from "./CopyAiPromptDialog";
+import { appendCopyAiPrompt, loadCopyAiPrompt, saveCopyAiPrompt } from "./copyAiPrompt";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { notesLabels } from "./labels";
 import {
@@ -69,9 +73,11 @@ import {
   findBlockInTree,
   parseComponentLink,
   parseInternalNoteLink,
+  pruneBlockDefaults,
   releaseNoteCardSelection,
 } from "./blockActionHelpers";
 import { updateTaskProps, type UpdateTaskIssues } from "./bugLedgerModel";
+import { updatePaperListProps, type UpdatePaperItems } from "./paperListModel";
 import { applyBlockHierarchyAction } from "./blockHierarchyHelpers";
 import { BlockCommentsOverlay, type ActiveBlockCommentTarget } from "./BlockCommentsOverlay";
 import {
@@ -93,6 +99,7 @@ import {
   type NotesHostContextValue,
   type NotesOpenFileHandler,
   type SidebarFileTarget,
+  type NotesEmbeddedBranch,
 } from "./NotesContext";
 import { NotesFloatingDock } from "./NotesFloatingDock";
 const LazyNotesFileSidebar = lazy(() =>
@@ -107,6 +114,7 @@ const LazyNotesCommandPalette = lazy(() =>
 const LazyNotesDatabaseView = lazy(() =>
   import("./NotesDatabaseView").then((mod) => ({ default: mod.NotesDatabaseView })),
 );
+import { MediaGalleryView } from "./MediaGalleryView";
 import { NotesBacklinksPanel } from "./NotesBacklinksPanel";
 import { NotesSidebar } from "./NotesSidebar";
 import {
@@ -191,6 +199,7 @@ import {
   scheduleSaveKnowledgeNotes,
   softDeleteKnowledgeNote,
   syncRemoteKnowledgeNotes,
+  rebasePendingNotes,
   toggleNoteFolderCollapsed,
   toggleNotePinned,
   updateKnowledgeNote,
@@ -323,7 +332,22 @@ function fontClassFor(style?: NoteFontStyle): string {
   return "";
 }
 
-type TaskIssueWriter = (blockId: string, update: UpdateTaskIssues) => void;
+interface TaskIssueWriter {
+  noteId: string;
+  readBlocks: () => NoteBlockLike[];
+  update: (blockId: string, update: UpdateTaskIssues | UpdatePaperItems) => void;
+}
+
+const LIST_WIDGET_COMPONENTS = new Set(["bug-ledger", "paper-list"]);
+
+function isListWidget(componentId: unknown): boolean {
+  return typeof componentId === "string" && LIST_WIDGET_COMPONENTS.has(componentId);
+}
+
+function serializeListProps(componentId: unknown, propsJson: string, update: UpdateTaskIssues | UpdatePaperItems): string {
+  if (componentId === "paper-list") return updatePaperListProps(propsJson, update as UpdatePaperItems);
+  return updateTaskProps(propsJson, update as UpdateTaskIssues);
+}
 
 function NoteEditorCanvas({
   note,
@@ -412,6 +436,7 @@ function NoteEditorCanvas({
   const setHistoryModalOpen = onSetHistoryModalOpen;
   const [copied, setCopied] = useState(false);
   const [copiedAi, setCopiedAi] = useState(false);
+  const { dialogs } = useWorkspace();
   const [pageMenuOpen, setPageMenuOpen] = useState(false);
   const [pageMenuQuery, setPageMenuQuery] = useState("");
   const [pageSubmenu, setPageSubmenu] = useState<"none" | "appearance" | "more">("none");
@@ -432,6 +457,12 @@ function NoteEditorCanvas({
   const [activeCommentBlock, setActiveCommentBlock] = useState<ActiveBlockCommentTarget | null>(null);
   const [socialQuickInput, setSocialQuickInput] = useState("");
   const [socialSubmitting, setSocialSubmitting] = useState(false);
+  const [mediaViewMode, setMediaViewMode] = useState<"gallery" | "document">("gallery");
+  const isMediaCollectionNote =
+    note.id === MEDIA_ASSET_NOTE_ID ||
+    note.title.includes("素材库") ||
+    note.title.trim() === "收藏";
+  const skipProseMirrorForGallery = isMediaCollectionNote && mediaViewMode === "gallery";
   const [sidebarPaper, setSidebarPaper] = useState<CitedPaperInfo | null>(null);
   const host = useContext(NotesHostContext);
   const [hoverPaper, setHoverPaper] = useState<PaperHoverTarget | null>(null);
@@ -466,8 +497,11 @@ function NoteEditorCanvas({
   }, []);
 
   const normalizedInitialBlocks = useMemo(
-    () => upgradeStandalonePaperParagraphs(note.blocks).blocks,
-    [note.blocks],
+    () =>
+      skipProseMirrorForGallery
+        ? []
+        : upgradeStandalonePaperParagraphs(note.blocks).blocks,
+    [note.blocks, skipProseMirrorForGallery],
   );
 
   const editor = useCreateBlockNote(
@@ -532,15 +566,21 @@ function NoteEditorCanvas({
   }, [editor]);
 
   useEffect(() => {
-    taskWriterRef.current = (blockId, update) => {
-      if (note.locked) return;
-      const current = editor.getBlock(blockId);
-      if (!current || current.type !== "widget" || current.props.componentId !== "bug-ledger") return;
-      editor.updateBlock(current, { props: { propsJson: updateTaskProps(current.props.propsJson, update) } });
-      syncBlocks();
+    taskWriterRef.current = {
+      noteId: note.id,
+      readBlocks: () => editor.document as unknown as NoteBlockLike[],
+      update: (blockId, update) => {
+        if (note.locked) return;
+        const current = editor.getBlock(blockId);
+        if (!current || current.type !== "widget" || !isListWidget(current.props.componentId)) return;
+        editor.updateBlock(current, {
+          props: { propsJson: serializeListProps(current.props.componentId, current.props.propsJson, update) },
+        });
+        syncBlocks();
+      },
     };
     return () => { taskWriterRef.current = null; };
-  }, [editor, note.locked, syncBlocks, taskWriterRef]);
+  }, [editor, note.id, note.locked, syncBlocks, taskWriterRef]);
 
   const flushPendingBlockSync = useCallback(() => {
     if (blockSyncTimerRef.current !== null) {
@@ -572,6 +612,10 @@ function NoteEditorCanvas({
 
   // Zero-remount hot sync when external MCP/SSE updates the active note's blocks
   useEffect(() => {
+    if (skipProseMirrorForGallery) {
+      lastAppliedExternalRevRef.current = externalRevision;
+      return;
+    }
     if (externalRevision === lastAppliedExternalRevRef.current) return;
     lastAppliedExternalRevRef.current = externalRevision;
     if (blockSyncTimerRef.current !== null) {
@@ -582,7 +626,29 @@ function NoteEditorCanvas({
     try {
       const upgraded = upgradeStandalonePaperParagraphs(note.blocks).blocks;
       const nextBlocks = upgraded.length > 0 ? upgraded : [{ type: "paragraph" }];
-      editor.replaceBlocks(editor.document, nextBlocks as never);
+      const taskPropsUpdates: Array<{ id: string; propsJson: string }> = [];
+      const withoutTaskProps = (block: NoteBlockLike, incoming: boolean): NoteBlockLike => {
+        let props = block.props;
+        if (block.id && block.type === "widget" && props && isListWidget(props.componentId)) {
+          const { propsJson, ...rest } = props;
+          if (incoming && typeof propsJson === "string") taskPropsUpdates.push({ id: block.id, propsJson });
+          props = rest;
+        }
+        return { ...block, props, children: block.children?.map((child) => withoutTaskProps(child, incoming)) };
+      };
+      const current = editor.document as unknown as NoteBlockLike[];
+      const shape = (blocks: readonly NoteBlockLike[], incoming: boolean) =>
+        JSON.stringify(blocks.map((block) => pruneBlockDefaults(withoutTaskProps(block, incoming))));
+      if (shape(current, false) === shape(nextBlocks, true)) {
+        for (const update of taskPropsUpdates) {
+          const block = editor.getBlock(update.id);
+          if (block?.type === "widget" && block.props.propsJson !== update.propsJson) {
+            editor.updateBlock(block, { props: { propsJson: update.propsJson } });
+          }
+        }
+      } else {
+        editor.replaceBlocks(editor.document, nextBlocks as never);
+      }
     } finally {
       window.queueMicrotask(() => {
         applyingExternalRef.current = false;
@@ -1265,7 +1331,7 @@ function NoteEditorCanvas({
         mountedRefs,
       });
 
-      if (!(await copyToClipboard(payload, "已复制精简 AI 上下文"))) return;
+      if (!(await copyToClipboard(appendCopyAiPrompt(payload), "已复制 AI 上下文"))) return;
       setCopiedAi(true);
       window.setTimeout(() => setCopiedAi(false), 1600);
     } catch (error) {
@@ -1395,7 +1461,7 @@ function NoteEditorCanvas({
         notesStateFile,
         mcpServerPath,
       })).join("\n\n");
-      void copyToClipboard(payload, blocks.length > 1
+      void copyToClipboard(appendCopyAiPrompt(payload), blocks.length > 1
         ? `已复制 ${blocks.length} 个区块的 AI 上下文`
         : "已复制此块 AI 上下文");
     },
@@ -1633,7 +1699,7 @@ function NoteEditorCanvas({
     switch (id) {
       case "copy2ai":
         return (
-          <Tooltip content={copiedAi ? "已复制精简 AI 上下文" : "Copy2AI：复制精简笔记位置与 MCP（可拖拽排序）"}>
+          <Tooltip content={copiedAi ? "已复制 AI 上下文" : "Copy2AI：复制笔记位置、MCP 与附加提示词"}>
             <IconButton
               size="small"
               active={copiedAi}
@@ -2294,6 +2360,30 @@ function NoteEditorCanvas({
                   <div className="my-1 border-t border-border-variant/70" />
 
                   {/* Copy2AI + Primary Notion Actions (all draggable to customize the Top Bar!) */}
+                  {matchesMenu(`copy2ai ai prompt pi 提示词 复制给ai ${m.notes_copy_ai_prompt()}`) && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onMouseEnter={() => setPageSubmenu("none")}
+                      onClick={() => {
+                        closePageMenu();
+                        try {
+                          dialogs.showCustomDialog({
+                            component: CopyAiPromptDialog,
+                            props: { initialPrompt: loadCopyAiPrompt() },
+                            onCancel: "close",
+                            onConfirm: (prompt) => saveCopyAiPrompt(prompt),
+                          });
+                        } catch (error) {
+                          showAlert(error instanceof Error ? error.message : String(error), "error");
+                        }
+                      }}
+                      className="flex h-8 w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 ps-6 text-text hover:bg-surface"
+                    >
+                      <Sparkles size={13} className="text-subtext" />
+                      <span>{m.notes_copy_ai_prompt()}</span>
+                    </button>
+                  )}
                   {matchesMenu("copy2ai ai mcp 复制给ai 位置 协同 编辑") && (
                     <button
                       type="button"
@@ -2827,10 +2917,73 @@ function NoteEditorCanvas({
               </div>
             )}
 
-            {/* Quick Social / Xiaohongshu / Bookmark Tab-Group Bar inside `素材库（图/视频）` */}
+            {/* Media Library Gallery View (`素材库（图/视频）` / `收藏`) */}
+            {skipProseMirrorForGallery && (
+                  <MediaGalleryView
+                    key={note.id}
+                    noteId={note.id}
+                    revision={note.updatedAt}
+                    blocks={note.blocks}
+                    editable={!note.locked}
+                    onReplaceBlocks={(nextBlocks) => {
+                      if (blockSyncTimerRef.current !== null) {
+                        window.clearTimeout(blockSyncTimerRef.current);
+                        blockSyncTimerRef.current = null;
+                      }
+                      const safeBlocks =
+                        nextBlocks.length > 0 ? nextBlocks : [{ type: "paragraph" }];
+                      onPatchNote({ blocks: safeBlocks });
+                    }}
+                    onSwitchToDocument={() => {
+                      const safeBlocks =
+                        note.blocks.length > 0 ? note.blocks : [{ type: "paragraph" }];
+                      applyingExternalRef.current = true;
+                      try {
+                        editor.replaceBlocks(editor.document, safeBlocks as never);
+                      } finally {
+                        window.queueMicrotask(() => {
+                          applyingExternalRef.current = false;
+                        });
+                      }
+                      setMediaViewMode("document");
+                    }}
+                    onPinBookmarkTabs={
+                      host.onPinFloatingItem
+                        ? () => {
+                            const bm = customComponents.find(
+                              (c) => c.manifest.id === "bookmark-tabs",
+                            );
+                            host.onPinFloatingItem?.({
+                              id: "widget:standalone:bookmark-tabs",
+                              kind: "widget",
+                              title: "浏览器收藏夹 · 标签组",
+                              icon: "🔖",
+                              componentId: "bookmark-tabs",
+                              propsJson: JSON.stringify(bm?.manifest.defaultProps ?? {}),
+                            });
+                          }
+                        : undefined
+                    }
+                  />
+              )}
+
+            {/* Quick Social / Xiaohongshu / Bookmark Tab-Group Bar inside `素材库（图/视频）` (Document Mode) */}
             {!note.locked &&
-              (note.id === MEDIA_ASSET_NOTE_ID || note.title.includes("素材库")) && (
+              (note.id === MEDIA_ASSET_NOTE_ID ||
+                note.title.includes("素材库") ||
+                note.title.trim() === "收藏") &&
+              mediaViewMode === "document" && (
                 <div className="mb-4 flex flex-col gap-2 rounded-xl border border-border-variant bg-surface/40 p-2.5 text-xs">
+                  <div className="flex items-center justify-between gap-2 pb-1">
+                    <span className="text-[11px] text-subtext">当前为原始文档块视图</span>
+                    <button
+                      type="button"
+                      onClick={() => setMediaViewMode("gallery")}
+                      className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-border-variant bg-background px-2 text-[11px] font-medium text-text hover:border-border"
+                    >
+                      <span>← 返回画廊视图</span>
+                    </button>
+                  </div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <input
                       value={socialQuickInput}
@@ -2963,7 +3116,14 @@ function NoteEditorCanvas({
             <div
               ref={editorContainerRef}
               spellCheck={false}
-              className="orx-notes-editor relative"
+              className={`orx-notes-editor relative ${
+                (note.id === MEDIA_ASSET_NOTE_ID ||
+                  note.title.includes("素材库") ||
+                  note.title.trim() === "收藏") &&
+                mediaViewMode === "gallery"
+                  ? "hidden"
+                  : ""
+              }`}
               onFocusCapture={(event) => releaseNoteCardSelection(editor, event.target)}
               onPasteCapture={(event) => {
                 if (note.locked) return;
@@ -3458,6 +3618,7 @@ function NoteEditorCanvas({
               <NotesCitationContext.Provider value={citationCtxValue}>
                 <NoteLinkContext.Provider value={noteLinkCtxValue}>
                   <BlockMenuActionsContext.Provider value={blockMenuCtxValue}>
+                    {!skipProseMirrorForGallery && (
                     <BlockNoteView
                       editor={editor}
                       editable={!note.locked}
@@ -3505,6 +3666,7 @@ function NoteEditorCanvas({
                         getItems={getWikiLinkItems}
                       />
                     </BlockNoteView>
+                    )}
                   </BlockMenuActionsContext.Provider>
                 </NoteLinkContext.Provider>
               </NotesCitationContext.Provider>
@@ -3747,8 +3909,8 @@ function NoteBlockPane({
   useEffect(() => {
     if (renderedBlock.current === block) return;
     const previous = renderedBlock.current;
-    if (block.id && block.type === "widget" && block.props?.componentId === "bug-ledger" &&
-      previous.type === block.type && previous.props?.componentId === block.props.componentId &&
+    if (block.id && block.type === "widget" && isListWidget(block.props?.componentId) &&
+      previous.type === block.type && previous.props?.componentId === block.props?.componentId &&
       JSON.stringify(previous.children) === JSON.stringify(block.children)) {
       editor.updateBlock(block.id, { props: block.props } as never);
     } else {
@@ -3927,6 +4089,17 @@ export function NotesTab({
     [floatingItems],
   );
 
+  const embeddedBranch = useRef<{ noteId: string; branch: NotesEmbeddedBranch } | null>(null);
+  const publishEmbeddedBranch = useCallback((noteId: string, branch: NotesEmbeddedBranch) => {
+    const entry = { noteId, branch };
+    embeddedBranch.current = entry;
+    return () => {
+      if (embeddedBranch.current === entry) embeddedBranch.current = null;
+    };
+  }, []);
+  const getEmbeddedBranch = useCallback((noteId: string) =>
+    embeddedBranch.current?.noteId === noteId ? embeddedBranch.current.branch : undefined, []);
+
   const hostContextValue = useMemo<NotesHostContextValue>(
     () => ({
       currentProjectId,
@@ -3938,12 +4111,16 @@ export function NotesTab({
       onOpenFile: openFileInSidebar,
       onPinFloatingItem: handlePinFloatingItem,
       floatingItemIds,
+      publishEmbeddedBranch,
+      getEmbeddedBranch,
     }),
     [
       activeNoteId,
       currentProjectId,
       currentSessionId,
       floatingItemIds,
+      publishEmbeddedBranch,
+      getEmbeddedBranch,
       handlePinFloatingItem,
       openFileInSidebar,
       onOpenSession,
@@ -3971,6 +4148,8 @@ export function NotesTab({
   const notesRef = useRef(notes);
   const foldersRef = useRef(folders);
   const activeNoteIdRef = useRef(activeNoteId);
+  const syncedNotesRef = useRef<readonly KnowledgeNote[]>(notes);
+  const syncGenerationRef = useRef(0);
   const taskWriterRef = useRef<TaskIssueWriter | null>(null);
   const syncTimerRef = useRef<number | null>(null);
   const hydratedRef = useRef(false);
@@ -3986,93 +4165,97 @@ export function NotesTab({
     }
     syncTimerRef.current = window.setTimeout(() => {
       syncTimerRef.current = null;
-      void syncRemoteKnowledgeNotes({
-        folders: foldersRef.current,
-        notes: notesRef.current,
+      const generation = ++syncGenerationRef.current;
+      const pending = notesRef.current;
+      void syncRemoteKnowledgeNotes({ folders: foldersRef.current, notes: pending }).then(async (result) => {
+        if (generation !== syncGenerationRef.current) return;
+        if (result === "saved") {
+          syncedNotesRef.current = pending;
+        } else if (result === "conflict") {
+          const remote = await fetchRemoteKnowledgeNotes();
+          if (remote && generation === syncGenerationRef.current) {
+            window.dispatchEvent(new CustomEvent<NotesExternalUpdateDetail>(NOTES_EXTERNAL_UPDATE_EVENT, {
+              detail: { ...remote, targetNoteId: "*" },
+            }));
+          }
+        }
       });
     }, 350);
   }, []);
 
   useEffect(() => {
     let cancelled = false;
-    const loadFromServer = async (bumpRevision: boolean) => {
-      const remote = await fetchRemoteKnowledgeNotes();
-      if (cancelled) return;
-      if (!remote || (remote.notes.length === 0 && remote.folders.length === 0)) {
-        const localNotes = loadKnowledgeNotes();
-        const localFolders = loadNoteFolders();
-        hydratedRef.current = true;
-        if (localNotes.length > 0 || localFolders.length > 0) {
-          void syncRemoteKnowledgeNotes({ folders: localFolders, notes: localNotes });
-        }
-        return;
-      }
-      notesRef.current = remote.notes;
-      foldersRef.current = remote.folders;
-      saveKnowledgeNotes(remote.notes);
-      saveNoteFolders(remote.folders);
-      setNotes(remote.notes);
-      setFolders(remote.folders);
-      const deepTargetId =
-        !initialDeepLinkConsumedRef.current &&
-        initialParsedRef?.noteId &&
-        remote.notes.some((n) => n.id === initialParsedRef.noteId)
-          ? initialParsedRef.noteId
-          : null;
-      if (deepTargetId) {
-        initialDeepLinkConsumedRef.current = true;
-        saveActiveNoteId(deepTargetId);
-        setActiveNoteId(deepTargetId);
-        if (initialParsedRef?.blockId) {
-          setPendingJump({ noteId: deepTargetId, blockId: initialParsedRef.blockId });
-        }
-      } else {
-        setActiveNoteId((cur) => {
-          if (cur && remote.notes.some((n) => n.id === cur)) return cur;
-          const nextId = remote.notes[0]?.id ?? null;
-          saveActiveNoteId(nextId);
-          return nextId;
-        });
-      }
-      hydratedRef.current = true;
-      if (bumpRevision) setRemoteRevision((r) => r + 1);
-    };
-    void loadFromServer(false);
-    const onExternalNotesUpdate = (event: Event) => {
-      const detail = (event as CustomEvent<NotesExternalUpdateDetail>).detail;
-      if (!detail || !Array.isArray(detail.notes)) return;
+    const applyRemote = (snapshot: Pick<NotesExternalUpdateDetail, "notes" | "folders">) => {
+      ++syncGenerationRef.current;
+      const baseline = syncedNotesRef.current;
+      const byId = new Map(baseline.map((note) => [note.id, note]));
+      const remote = snapshot.notes.map((note) => {
+        const known = byId.get(note.id);
+        return known && known.updatedAt > note.updatedAt ? known : note;
+      });
+      const canvas = taskWriterRef.current;
+      const current = notesRef.current;
+      const local = canvas ? current.map((note) => note.id === canvas.noteId
+        ? { ...note, blocks: canvas.readBlocks() }
+        : note) : current;
+      const incoming = rebasePendingNotes(baseline, local, remote);
+      syncedNotesRef.current = remote;
       const curId = activeNoteIdRef.current;
-      const prevActive = curId ? notesRef.current.find((n) => n.id === curId) : null;
-      const nextActive = curId ? detail.notes.find((n) => n.id === curId) : null;
-      const activeBlocksChanged =
-        Boolean(curId) &&
-        (detail.targetNoteId === curId ||
-          (detail.targetNoteId === "*" &&
-            JSON.stringify(prevActive?.blocks ?? []) !== JSON.stringify(nextActive?.blocks ?? [])));
+      const prevActive = local.find((note) => note.id === curId);
+      const nextActive = incoming.find((note) => note.id === curId);
+      const activeBlocksChanged = prevActive && nextActive &&
+        JSON.stringify(prevActive.blocks.map(pruneBlockDefaults)) !==
+          JSON.stringify(nextActive.blocks.map(pruneBlockDefaults));
 
-      notesRef.current = detail.notes;
-      foldersRef.current = detail.folders;
-      setNotes(detail.notes);
-      setFolders(detail.folders);
       hydratedRef.current = true;
-      if (activeBlocksChanged) {
-        setRemoteRevision((r) => r + 1);
-      } else if (curId && !nextActive) {
-        const fallbackId = detail.notes[0]?.id ?? null;
+      notesRef.current = incoming;
+      foldersRef.current = snapshot.folders;
+      saveKnowledgeNotes(incoming);
+      saveNoteFolders(snapshot.folders);
+      setNotes(incoming);
+      setFolders(snapshot.folders);
+      if (incoming !== remote) scheduleServerSync();
+      if (activeBlocksChanged) setRemoteRevision((r) => r + 1);
+      if (!initialDeepLinkConsumedRef.current && initialParsedRef?.noteId &&
+          incoming.some((note) => note.id === initialParsedRef.noteId)) {
+        initialDeepLinkConsumedRef.current = true;
+        setActiveNoteId(initialParsedRef.noteId);
+        saveActiveNoteId(initialParsedRef.noteId);
+        if (initialParsedRef.blockId) {
+          setPendingJump({ noteId: initialParsedRef.noteId, blockId: initialParsedRef.blockId });
+        }
+      } else if (!nextActive) {
+        const fallbackId = incoming[0]?.id ?? null;
         setActiveNoteId(fallbackId);
         saveActiveNoteId(fallbackId);
       }
     };
+
+    const generation = syncGenerationRef.current;
+    void fetchRemoteKnowledgeNotes().then((remote) => {
+      if (cancelled || generation !== syncGenerationRef.current) return;
+      if (remote && (remote.notes.length > 0 || remote.folders.length > 0)) {
+        applyRemote(remote);
+      } else {
+        hydratedRef.current = true;
+        if (notesRef.current.length > 0 || foldersRef.current.length > 0) scheduleServerSync();
+      }
+    });
+    const onExternalNotesUpdate = (event: Event) => {
+      const detail = (event as CustomEvent<NotesExternalUpdateDetail>).detail;
+      if (detail && Array.isArray(detail.notes)) applyRemote(detail);
+    };
     window.addEventListener(NOTES_EXTERNAL_UPDATE_EVENT, onExternalNotesUpdate);
     return () => {
       cancelled = true;
+      ++syncGenerationRef.current;
       flushScheduledNotesSave();
       window.removeEventListener(NOTES_EXTERNAL_UPDATE_EVENT, onExternalNotesUpdate);
       if (syncTimerRef.current !== null) {
         window.clearTimeout(syncTimerRef.current);
       }
     };
-  }, [owner.api]);
+  }, [initialParsedRef, owner.api, scheduleServerSync]);
 
   const commitNotes = useCallback(
     (updater: (cur: KnowledgeNote[]) => KnowledgeNote[], debounceLocalSave = false) => {
@@ -4092,8 +4275,8 @@ export function NotesTab({
   );
 
   const updateTaskIssues = useCallback((noteId: string, blockId: string, update: UpdateTaskIssues) => {
-    if (noteId === activeNoteIdRef.current && taskWriterRef.current) {
-      taskWriterRef.current(blockId, update);
+    if (noteId === activeNoteIdRef.current && taskWriterRef.current?.noteId === noteId) {
+      taskWriterRef.current.update(blockId, update);
       return;
     }
     commitNotes((notes) => {
@@ -4101,6 +4284,24 @@ export function NotesTab({
       const block = note && findBlockInTree(note.blocks, blockId);
       if (!note || block?.type !== "widget" || block.props?.componentId !== "bug-ledger") return notes;
       const props = { ...block.props, propsJson: updateTaskProps(String(block.props.propsJson ?? ""), update) };
+      const replace = (blocks: NoteBlockLike[]): NoteBlockLike[] => blocks.map((entry) => {
+        if (entry.id === blockId) return { ...entry, props };
+        return entry.children?.length ? { ...entry, children: replace(entry.children) } : entry;
+      });
+      return updateKnowledgeNote(notes, noteId, { blocks: replace(note.blocks) });
+    });
+  }, [commitNotes]);
+
+  const updatePaperItems = useCallback((noteId: string, blockId: string, update: UpdatePaperItems) => {
+    if (noteId === activeNoteIdRef.current && taskWriterRef.current?.noteId === noteId) {
+      taskWriterRef.current.update(blockId, update);
+      return;
+    }
+    commitNotes((notes) => {
+      const note = notes.find((item) => item.id === noteId && !item.deletedAt && !item.locked);
+      const block = note && findBlockInTree(note.blocks, blockId);
+      if (!note || block?.type !== "widget" || block.props?.componentId !== "paper-list") return notes;
+      const props = { ...block.props, propsJson: updatePaperListProps(String(block.props.propsJson ?? ""), update) };
       const replace = (blocks: NoteBlockLike[]): NoteBlockLike[] => blocks.map((entry) => {
         if (entry.id === blockId) return { ...entry, props };
         return entry.children?.length ? { ...entry, children: replace(entry.children) } : entry;
@@ -4123,6 +4324,7 @@ export function NotesTab({
   );
 
   const selectNote = useCallback((id: string | null, opts?: { blockId?: string; anchor?: string }) => {
+    initialDeepLinkConsumedRef.current = true;
     setActiveNoteId(id);
     saveActiveNoteId(id);
     if (id && (opts?.blockId || opts?.anchor)) {
@@ -4436,6 +4638,9 @@ export function NotesTab({
                 onOpenFile,
                 onUpdateTaskIssues: !source.locked && block.type === "widget" && block.props?.componentId === "bug-ledger"
                   ? (blockId, update) => updateTaskIssues(source.id, blockId, update)
+                  : undefined,
+                onUpdatePaperItems: !source.locked && block.type === "widget" && block.props?.componentId === "paper-list"
+                  ? (blockId, update) => updatePaperItems(source.id, blockId, update)
                   : undefined,
               }}>
                 <NoteBlockPane

@@ -375,7 +375,8 @@
   color-scheme: light;
 }
 
-:root[data-theme="dark"] {
+:root[data-theme="dark"],
+[data-chat-theme="dark"] {
   --material-veil: rgb(24 24 24 / 40%);
   --material-border: rgb(255 255 255 / 17%);
   --material-border-variant: rgb(255 255 255 / 10%);

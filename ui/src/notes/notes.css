@@ -48,7 +48,8 @@
 /* ============================================================================
  * 1. Independent Notes Paper Surface Themes (decoupled from outer dark chrome)
  * ============================================================================ */
-.orx-notes-root[data-notes-surface="paper"] {
+.orx-notes-root[data-notes-surface="paper"],
+[data-chat-theme="paper"] {
   --base: #ffffff;
   --canvas: #fafafa;
   --surface: #f6f6f4;
@@ -75,7 +76,8 @@
   color-scheme: light;
 }
 
-.orx-notes-root[data-notes-surface="warm"] {
+.orx-notes-root[data-notes-surface="warm"],
+[data-chat-theme="warm"] {
   --base: #fbfaf5;
   --canvas: #f5f3ec;
   --surface: #f2efe6;
@@ -100,6 +102,12 @@
   --accent-blue-strong: #2858a4;
   --shadow-menu: 0 12px 32px rgb(0 0 0 / 12%), 0 2px 6px rgb(0 0 0 / 6%);
   color-scheme: light;
+}
+
+.orx-chat-embed[data-chat-theme]:not([data-chat-theme="inherit"]) {
+  background-color: var(--base);
+  color: var(--text);
+  border-radius: 0.75rem;
 }
 
 .orx-notes-root[data-notes-surface="dark"] {
@@ -737,6 +745,10 @@ textarea.orx-ghost-input:focus,
   background: var(--base);
 }
 
+.orx-mindmap-flow .orx-mindmap-zoom-range {
+  accent-color: var(--text);
+}
+
 /* Silky GPU-friendly accordion glide for FolioCapsule, ChatEmbed & Sidebar folders */
 .orx-folio-collapse {
   display: grid;
@@ -777,6 +789,100 @@ textarea.orx-ghost-input:focus,
 
 .orx-bottom-assistant {
   animation: orx-dock-rise 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Bug ledger three-pane grid: two 5px drag dividers on wide cards. */
+.bug-ledger-grid {
+  --bug-ledger-divider: 5px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.bug-ledger-grid .bug-ledger-heading {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 36px;
+  padding-inline: 12px;
+  border-bottom: 1px solid var(--border-variant);
+  background: var(--base);
+  color: var(--subtext);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.bug-ledger-grid .bug-ledger-detail-heading {
+  gap: 4px;
+}
+
+.bug-ledger-count {
+  color: var(--subtext);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.bug-ledger-root {
+  color: var(--subtext);
+}
+
+.bug-ledger-root[aria-current="true"],
+.bug-ledger-branch[data-current="true"] {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.bug-ledger-branch[data-current="true"] {
+  position: relative;
+}
+
+.bug-ledger-branch[data-current="true"]::before {
+  content: "";
+  position: absolute;
+  inset-block: 8px;
+  inset-inline-start: 0;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent-blue);
+  pointer-events: none;
+}
+
+.bug-ledger-divider::before {
+  content: "";
+  display: block;
+  height: 100%;
+  width: 1px;
+  margin-inline: auto;
+  background: var(--border-variant);
+  pointer-events: none;
+}
+
+@container (min-width: 590px) {
+  .bug-ledger-grid {
+    grid-template-columns:
+      var(--bug-ledger-left, 28%)
+      var(--bug-ledger-divider)
+      var(--bug-ledger-mid, 30%)
+      var(--bug-ledger-divider)
+      minmax(200px, 1fr);
+  }
+}
+
+.bug-ledger-divider,
+.orx-chatembed-divider {
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+
+.bug-ledger-divider:hover,
+.bug-ledger-divider:focus-visible,
+.orx-chatembed-divider:hover,
+.orx-chatembed-divider:focus-visible {
+  background: color-mix(in oklab, var(--accent-blue) 20%, transparent);
+  outline: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

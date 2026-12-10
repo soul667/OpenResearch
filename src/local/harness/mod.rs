@@ -388,6 +388,11 @@ pub trait Harness: Send + Sync {
         false
     }
 
+    /// Whether a background wake may initiate compaction without a user request.
+    fn supports_wake_compaction(&self) -> bool {
+        self.supports_compaction()
+    }
+
     /// Compact the native context, or request the shared fallback with `Fallback`.
     async fn compact(&self, _ctx: &CompactCtx) -> Result<CompactOutcome> {
         Ok(CompactOutcome::Fallback)
@@ -1044,7 +1049,7 @@ mod tests {
     }
 
     #[test]
-    fn compaction_support_is_explicit_for_builtins_and_disabled_for_acp() {
+    fn compaction_support_distinguishes_zcode_manual_requests_from_wakes() {
         let supported: [&dyn Harness; 5] = [
             &claude::ClaudeCode,
             &codex::Codex,
@@ -1057,8 +1062,19 @@ mod tests {
         }
         for preset in crate::local::acp::presets() {
             let harness = acp::Acp(preset.launch);
-            assert!(!harness.supports_compaction(), "{}", harness.id());
+            assert_eq!(harness.supports_compaction(), harness.name() == "ZCode");
+            assert!(!harness.supports_wake_compaction(), "{}", harness.id());
         }
+        let mut launch = crate::local::acp::presets()
+            .into_iter()
+            .find(|preset| preset.launch.name == "ZCode")
+            .unwrap()
+            .launch;
+        launch.id = "acp:custom-fixture".into();
+        launch.executable = "/fixture/bin/zcode-acp-server".into();
+        assert!(acp::Acp(launch.clone()).supports_compaction());
+        launch.arguments.push("--other-mode".into());
+        assert!(!acp::Acp(launch).supports_compaction());
         struct DefaultHarness;
         #[async_trait]
         impl Harness for DefaultHarness {

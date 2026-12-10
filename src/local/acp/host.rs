@@ -713,11 +713,7 @@ pub(super) async fn spawn(
             definition.name
         )
     })?;
-    let zcode = Path::new(&definition.executable)
-        .file_stem()
-        .is_some_and(|name| name == "zcode-acp-server")
-        && definition.arguments.is_empty();
-    let mut command = if zcode {
+    let mut command = if definition.is_zcode_adapter() {
         let node = crate::local::harness::managed::node()
             .or_else(|| super::executable_path("node"))
             .ok_or_else(|| anyhow!("ZCode ACP requires Node.js on PATH"))?;

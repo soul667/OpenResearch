@@ -2491,7 +2491,7 @@ impl ChatHost {
             return;
         }
         let supported = crate::local::harness::session_harness(&session.harness, session_id)
-            .is_some_and(|harness| harness.supports_compaction());
+            .is_some_and(|harness| harness.supports_wake_compaction());
         let snapshot = crate::local::harness::compaction_snapshot(session_id).unwrap_or_default();
         if !supported || snapshot.trim().is_empty() {
             return;

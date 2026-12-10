@@ -96,6 +96,14 @@ impl Harness for Acp {
         true
     }
 
+    fn supports_compaction(&self) -> bool {
+        self.0.is_zcode_adapter()
+    }
+
+    fn supports_wake_compaction(&self) -> bool {
+        false
+    }
+
     fn options(&self) -> HarnessOptions {
         approval_options()
     }

@@ -44,6 +44,13 @@ pub struct Definition {
 }
 
 impl Definition {
+    pub(crate) fn is_zcode_adapter(&self) -> bool {
+        std::path::Path::new(&self.executable)
+            .file_stem()
+            .is_some_and(|name| name == "zcode-acp-server")
+            && self.arguments.is_empty()
+    }
+
     pub fn validate(&self) -> Result<()> {
         let Some(id) = self.id.strip_prefix("acp:") else {
             bail!("ACP agent IDs must start with acp:");

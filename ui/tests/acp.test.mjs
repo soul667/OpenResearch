@@ -63,6 +63,15 @@ test("an uninitialized ACP chat uses the discovered catalog until native options
   assert.deepEqual(sessionAcpHarness(session, catalog).models.map((model) => model.id), ["c"]);
 });
 
+test("ACP manual compaction follows the bound agent's capability", () => {
+  const session = { harness: "acp:zcode" };
+  const catalog = { id: session.harness, supportsCompaction: true };
+  assert.equal(sessionAcpHarness(session, catalog).supportsCompaction, true);
+  assert.equal(sessionAcpHarness(session, { ...catalog, supportsCompaction: false }).supportsCompaction, false);
+  assert.equal(sessionAcpHarness(session, undefined).supportsCompaction, false);
+  assert.equal(sessionAcpHarness(session, { ...catalog, id: "opencode" }).supportsCompaction, false);
+});
+
 test("ACP approval controls use the server's capabilities and preserve native settings", () => {
   const catalog = { id: "acp:test", options: { permissionModes: [{ id: "ask" }, { id: "auto-approve" }], defaultPermissionMode: "ask" } };
   const session = { harness: catalog.id, nativeConfiguration: { configOptions: [

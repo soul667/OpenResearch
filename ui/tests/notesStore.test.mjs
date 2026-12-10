@@ -1749,3 +1749,17 @@ test("incoming edits preserve pending text inside the same toggle or nested chil
   assert.deepEqual(merged.blocks[0].children[1], local.blocks[0].children[1]);
   assert.ok(merged.updatedAt > incoming.updatedAt);
 });
+
+test("a refresh cannot delete a paragraph being edited, and remote moves keep unique IDs", () => {
+  const para = (id, content) => ({ id, type: "paragraph", content });
+  const parent = (children) => ({ id: "parent", type: "toggleListItem", content: "Section", children });
+  const untouched = para("untouched", "Remove this");
+  const moved = para("moved", "Move this elsewhere");
+  const { created: base } = createKnowledgeNote([], {
+    id: "note", title: "Note", blocks: [parent([para("draft", "Text"), moved]), untouched],
+  });
+  const draft = { ...base, blocks: [parent([para("draft", "Text being typed"), moved]), untouched] };
+  const disk = { ...base, blocks: [moved] };
+  const [result] = rebasePendingNotes([base], [draft], [disk]);
+  assert.deepEqual(result.blocks, [parent([para("draft", "Text being typed")]), moved]);
+});

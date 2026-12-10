@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   createReadStream,
   mkdirSync,
@@ -16,7 +17,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Plugin } from "vite";
+import type { Plugin, ViteDevServer } from "vite";
 import type { NoteHistoryLog } from "./noteHistoryLog.mjs";
 import {
   computeNoteContentFingerprint,
@@ -26,7 +27,7 @@ import {
   type NoteVersionSnapshot,
   type NoteVersionSource,
 } from "./noteHistoryStore";
-import { countNoteStats, type NoteBlockLike } from "./notesStore";
+import { countNoteStats, type NoteBlockLike, type NotesStateRevision } from "./notesStore";
 import { createMediaSemanticHost } from "./mediaSemanticHost";
 import { readOpenCodeGoWindows } from "./openCodeGoQuota";
 import {
@@ -390,6 +391,13 @@ export function notesDevBridge(): Plugin {
     folders?: unknown[];
     notes?: Array<{ id?: string; updatedAt?: number } & Record<string, unknown>>;
   } & Record<string, unknown>;
+  const revisionOf = (value: unknown) =>
+    createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  const stateRevision = (state: NotesOnDisk): NotesStateRevision => ({
+    notes: Object.fromEntries((state.notes ?? []).flatMap((note) =>
+      typeof note?.id === "string" ? [[note.id, revisionOf(note)]] : [])),
+    folders: revisionOf(state.folders ?? []),
+  });
   const readNotesStateFile = (): NotesOnDisk | null => {
     try {
       if (!statSync(stateFile, { throwIfNoEntry: false })?.isFile()) return null;
@@ -654,10 +662,8 @@ export function notesDevBridge(): Plugin {
     }
   };
 
-  return {
-    name: "notes-dev-bridge",
-    apply: "serve",
-    configureServer(server) {
+  const bridge = {
+    configureServer(server: Pick<ViteDevServer, "config" | "middlewares" | "httpServer">) {
       ensureStarterComponents(componentsDir);
       const semanticHost = createMediaSemanticHost(baseDir, stateFile);
       server.middlewares.use("/__notes/media-semantic", (req, res) => semanticHost.handle(req, res, readBody));
@@ -1835,11 +1841,9 @@ export function notesDevBridge(): Plugin {
         }
         if (req.method === "GET") {
           try {
-            if (!statSync(stateFile, { throwIfNoEntry: false })?.isFile()) {
-              res.end(JSON.stringify({ folders: [], notes: [] }));
-              return;
-            }
-            res.end(readFileSync(stateFile, "utf8"));
+            const exists = Boolean(statSync(stateFile, { throwIfNoEntry: false })?.isFile());
+            const disk = exists ? JSON.parse(readFileSync(stateFile, "utf8")) as NotesOnDisk : { folders: [], notes: [] };
+            res.end(JSON.stringify({ ...disk, exists, revision: stateRevision(disk) }));
           } catch (error) {
             res.statusCode = 500;
             res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
@@ -1849,15 +1853,64 @@ export function notesDevBridge(): Plugin {
         if (req.method === "PUT") {
           readBody(req)
             .then((body) => {
-              const parsed = JSON.parse(body) as {
-                folders?: unknown[];
-                notes?: Array<{ id?: string; updatedAt?: number } & Record<string, unknown>>;
+              const { baseline, updatedNoteIds, deletedNoteIds, ...incoming } = JSON.parse(body) as NotesOnDisk & {
+                baseline?: NotesStateRevision;
+                updatedNoteIds?: string[];
+                deletedNoteIds?: string[];
               };
+              let parsed = incoming as NotesOnDisk;
               mkdirSync(dirname(stateFile), { recursive: true });
-
-              // Per-note optimistic timestamp guard: never clobber a newer external MCP write on disk!
               let mergedExternal = false;
-              if (
+              let revision: NotesStateRevision | undefined;
+              if (baseline !== undefined) {
+                if (!baseline || !baseline.notes || typeof baseline.notes !== "object" ||
+                    typeof baseline.folders !== "string" || !Array.isArray(parsed.notes) ||
+                    !Array.isArray(parsed.folders) ||
+                    !Array.isArray(updatedNoteIds) || !updatedNoteIds.every((id) => typeof id === "string") ||
+                    !Array.isArray(deletedNoteIds) || !deletedNoteIds.every((id) => typeof id === "string")) {
+                  throw new Error("Invalid notes save baseline.");
+                }
+                const disk = statSync(stateFile, { throwIfNoEntry: false })?.isFile()
+                  ? JSON.parse(readFileSync(stateFile, "utf8")) as NotesOnDisk : { folders: [], notes: [] };
+                const diskRevision = stateRevision(disk);
+                const diskById = new Map((disk.notes ?? []).map((note) => [note.id, note]));
+                const incomingById = new Map(parsed.notes.map((note) => [note?.id, note]));
+                const updated = new Set(updatedNoteIds);
+                const deleted = new Set(deletedNoteIds);
+                if (incomingById.size !== parsed.notes.length ||
+                    parsed.notes.some((note) => typeof note?.id !== "string" || !note.id ||
+                      (!Object.hasOwn(baseline.notes, note.id) && !diskById.has(note.id) && !updated.has(note.id))) ||
+                    updatedNoteIds.some((id) => !incomingById.has(id) || deleted.has(id)) ||
+                    deletedNoteIds.some((id) => incomingById.has(id) || !Object.hasOwn(baseline.notes, id))) {
+                  throw new Error("Invalid note update or deletion.");
+                }
+                const stale = new Set([...Object.keys(diskRevision.notes), ...Object.keys(baseline.notes)]
+                  .filter((id) => diskRevision.notes[id] !== baseline.notes[id] ||
+                    (diskById.has(id) && !incomingById.has(id) && !deleted.has(id))));
+                // A rejected snapshot writes nothing, so the browser can rebase the whole draft against GET.
+                if (stale.size > 0 || diskRevision.folders !== baseline.folders) {
+                  for (const id of stale) {
+                    const draft = updated.has(id) && incomingById.get(id);
+                    if (!draft) continue;
+                    const saved = diskById.get(id);
+                    if (saved) void recordNote(saved, "external");
+                    void recordNote(draft, "editor", "unsaved");
+                  }
+                  res.statusCode = 409;
+                  res.end(JSON.stringify({ error: "Notes changed since the browser loaded them." }));
+                  return;
+                }
+                parsed = {
+                  ...disk,
+                  folders: parsed.folders,
+                  notes: parsed.notes.flatMap((note) => {
+                    if (updated.has(note.id!)) return [note];
+                    const saved = diskById.get(note.id);
+                    return saved ? [saved] : [];
+                  }),
+                };
+                revision = stateRevision(parsed);
+              } else if (
                 Array.isArray(parsed.notes) &&
                 statSync(stateFile, { throwIfNoEntry: false })?.isFile()
               ) {
@@ -1881,6 +1934,14 @@ export function notesDevBridge(): Plugin {
                       }
                       return inc;
                     });
+                    // Older clients can omit notes created elsewhere. They only purge notes from Trash.
+                    const sentIds = new Set(parsed.notes.map((note) => note.id));
+                    for (const saved of diskById.values()) {
+                      if (!saved.deletedAt && !sentIds.has(saved.id)) {
+                        parsed.notes.push(saved);
+                        mergedExternal = true;
+                      }
+                    }
                   }
                 } catch {
                   // Ignore unreadable previous state
@@ -1911,7 +1972,7 @@ export function notesDevBridge(): Plugin {
               }
 
               if (mergedExternal) broadcast("notes");
-              res.end(JSON.stringify({ ok: true, mergedExternal }));
+              res.end(JSON.stringify({ ok: true, mergedExternal, revision }));
             })
             .catch((error) => {
               res.statusCode = 400;
@@ -1923,5 +1984,12 @@ export function notesDevBridge(): Plugin {
         res.end(JSON.stringify({ error: "Method not allowed" }));
       });
     },
+  };
+  return {
+    name: "notes-dev-bridge",
+    apply: "serve",
+    ...bridge,
+    // An explicitly isolated preview can serve its own notes alongside the built UI.
+    configurePreviewServer: process.env.ORX_NOTES_STATE_DIR ? bridge.configureServer : undefined,
   };
 }

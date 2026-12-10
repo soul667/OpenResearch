@@ -271,6 +271,22 @@ export default function PaperListThirdColumn({ item, editable, dark, layoutScope
     return item.kind !== "folder" && resolvedId ? "alphaxiv" : "notes";
   });
   const [binding, setBinding] = useState(false);
+  const [nearViewport, setNearViewport] = useState(false);
+  useEffect(() => {
+    const column = columnRef.current;
+    if (!column || typeof IntersectionObserver === "undefined") {
+      setNearViewport(true);
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        setNearViewport(true);
+        observer.disconnect();
+      }
+    }, { rootMargin: "240px 0px" });
+    observer.observe(column);
+    return () => observer.disconnect();
+  }, []);
   const [alphaXivOpened, setAlphaXivOpened] = useState(() => tab === "alphaxiv");
 
   const [overviewMd, setOverviewMd] = useState<string>(() => item.overviewCache ?? "");
@@ -325,11 +341,11 @@ export default function PaperListThirdColumn({ item, editable, dark, layoutScope
       setZhTitle("");
       return;
     }
-    if (requestedFor.current === cleanId) return;
+    if (!nearViewport || requestedFor.current === cleanId) return;
     requestedFor.current = cleanId;
     setOverviewMd(cacheRef.current);
     void loadOverview(false);
-  }, [cleanId, loadOverview]);
+  }, [cleanId, loadOverview, nearViewport]);
 
   const switchTab = useCallback((next: PaperThirdTab) => {
     if (next === "alphaxiv") setAlphaXivOpened(true);
@@ -372,7 +388,7 @@ export default function PaperListThirdColumn({ item, editable, dark, layoutScope
   // commits the JSX listener, leaving the spinner up forever. Assigning src here guarantees the
   // native load event is observed, and the nonce key remounts the frame on 刷新.
   useEffect(() => {
-    if (!alphaXivOpened || !alphaXivEmbedUrl) return;
+    if (!nearViewport || !alphaXivOpened || !alphaXivEmbedUrl) return;
     const frame = frameRef.current;
     if (!frame) return;
     setFrameLoading(true);
@@ -380,15 +396,15 @@ export default function PaperListThirdColumn({ item, editable, dark, layoutScope
     frame.addEventListener("load", onLoad);
     frame.src = alphaXivEmbedUrl;
     return () => frame.removeEventListener("load", onLoad);
-  }, [alphaXivEmbedUrl, alphaXivOpened, frameNonce]);
+  }, [alphaXivEmbedUrl, alphaXivOpened, frameNonce, nearViewport]);
 
   // alphaXiv's page never settles its window `load` promptly (analytics/images can hold it), so
   // reveal the frame on a short timeout as well; the page paints its SSR content on its own.
   useEffect(() => {
-    if (!frameLoading) return;
+    if (!nearViewport || !alphaXivOpened || !frameLoading) return;
     const timer = window.setTimeout(() => setFrameLoading(false), 2500);
     return () => window.clearTimeout(timer);
-  }, [frameLoading, frameNonce, cleanId]);
+  }, [frameLoading, frameNonce, cleanId, nearViewport, alphaXivOpened]);
 
   // ------------------------------------------------------------------------------------------
   // SECTION: floating 「组件助手」 (branch 4)
@@ -795,7 +811,7 @@ export default function PaperListThirdColumn({ item, editable, dark, layoutScope
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden" data-paper-third-body>
         <FolioHoverAssistant config={assistantConfig} open={assistantOpen} onToggle={toggleAssistant} />
 
-        {alphaXivOpened && (
+        {nearViewport && alphaXivOpened && (
           <div data-paper-view="alphaxiv" hidden={tab !== "alphaxiv"} className={tab === "alphaxiv" ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "hidden"}>
             {cleanId ? (
               <>
@@ -858,7 +874,7 @@ export default function PaperListThirdColumn({ item, editable, dark, layoutScope
           </div>
         )}
 
-        {tab === "pdf" && (
+        {nearViewport && tab === "pdf" && (
           <div data-paper-view="pdf" className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {cleanId ? (
               <FastPaperPdfViewer paperId={cleanId} title={item.title} className="min-h-[340px] flex-1" />

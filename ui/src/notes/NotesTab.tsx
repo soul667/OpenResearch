@@ -334,7 +334,7 @@ function fontClassFor(style?: NoteFontStyle): string {
 
 interface TaskIssueWriter {
   noteId: string;
-  readBlocks: () => NoteBlockLike[];
+  takePendingBlocks: () => NoteBlockLike[] | null;
   update: (blockId: string, update: UpdateTaskIssues | UpdatePaperItems) => void;
 }
 
@@ -568,7 +568,12 @@ function NoteEditorCanvas({
   useEffect(() => {
     taskWriterRef.current = {
       noteId: note.id,
-      readBlocks: () => editor.document as unknown as NoteBlockLike[],
+      takePendingBlocks: () => {
+        if (blockSyncTimerRef.current === null) return null;
+        window.clearTimeout(blockSyncTimerRef.current);
+        blockSyncTimerRef.current = null;
+        return editor.document as unknown as NoteBlockLike[];
+      },
       update: (blockId, update) => {
         if (note.locked) return;
         const current = editor.getBlock(blockId);
@@ -4195,8 +4200,10 @@ export function NotesTab({
       });
       const canvas = taskWriterRef.current;
       const current = notesRef.current;
-      const local = canvas ? current.map((note) => note.id === canvas.noteId
-        ? { ...note, blocks: canvas.readBlocks() }
+      // A second snapshot can arrive before the canvas paints the first one.
+      const pendingBlocks = canvas?.takePendingBlocks();
+      const local = canvas && pendingBlocks ? current.map((note) => note.id === canvas.noteId
+        ? { ...note, blocks: pendingBlocks }
         : note) : current;
       const incoming = rebasePendingNotes(baseline, local, remote);
       syncedNotesRef.current = remote;

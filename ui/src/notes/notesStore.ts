@@ -864,10 +864,26 @@ function mergeBlockContent(base: unknown, draft: unknown, incoming: unknown): un
   return typeof draft === "string" ? text : [{ type: "text", text, styles: {} }];
 }
 
+function collectBlockIds(blocks: readonly NoteBlockLike[], ids = new Set<string>()): Set<string> {
+  for (const block of blocks) {
+    if (block.id) ids.add(block.id);
+    if (block.children?.length) collectBlockIds(block.children, ids);
+  }
+  return ids;
+}
+
+// A remote move must not create a second copy when recovering a locally edited subtree.
+function recoverAbsentBlock(block: NoteBlockLike, incomingIds: Set<string>): NoteBlockLike[] {
+  if (block.id && incomingIds.has(block.id)) return [];
+  if (!block.children?.length) return [block];
+  return [{ ...block, children: block.children.flatMap((child) => recoverAbsentBlock(child, incomingIds)) }];
+}
+
 function rebaseNoteBlocks(
   baseline: readonly NoteBlockLike[],
   local: readonly NoteBlockLike[],
   remote: NoteBlockLike[],
+  incomingIds?: Set<string>,
 ): NoteBlockLike[] {
   const baseShape = baseline.map(blockShape);
   const localShape = local.map(blockShape);
@@ -878,6 +894,7 @@ function rebaseNoteBlocks(
   if (JSON.stringify(localShape) === remoteJson) return remote;
   if (remoteJson === baseJson) return [...local];
 
+  const diskIds = incomingIds ?? collectBlockIds(remote);
   const before = new Map(baseline.flatMap((block, i) => block.id ? [[block.id, { block, shape: baseShape[i] }]] : []));
   const drafts = new Map(local.flatMap((block, i) => block.id ? [[block.id, { block, shape: localShape[i] }]] : []));
   const merged = remote.flatMap((block, i) => {
@@ -891,7 +908,7 @@ function rebaseNoteBlocks(
     const original = pruneBlockDefaults(base.block);
     const edited = pruneBlockDefaults(draft.block);
     const incoming = pruneBlockDefaults(block);
-    const children = rebaseNoteBlocks(base.block.children ?? [], draft.block.children ?? [], block.children ?? []);
+    const children = rebaseNoteBlocks(base.block.children ?? [], draft.block.children ?? [], block.children ?? [], diskIds);
     const withChildren = children.length || block.children ? { children } : {};
     if (draft.block.type !== block.type || draft.block.type !== base.block.type) return [{ ...block, ...withChildren }];
 
@@ -907,14 +924,15 @@ function rebaseNoteBlocks(
   });
 
   let after = -1;
-  const seen = new Set(remote.flatMap((block) => block.id ? [block.id] : []));
   for (const block of local) {
     if (!block.id) continue;
     const present = merged.findIndex((entry) => entry.id === block.id);
     if (present !== -1) {
       after = present;
-    } else if (!before.has(block.id) && !seen.has(block.id)) {
-      merged.splice(++after, 0, block);
+    } else if (!diskIds.has(block.id) && drafts.get(block.id)?.shape !== before.get(block.id)?.shape) {
+      const recovered = recoverAbsentBlock(block, diskIds);
+      merged.splice(after + 1, 0, ...recovered);
+      after += recovered.length;
     }
   }
   return JSON.stringify(merged.map(blockShape)) === remoteJson ? remote : merged;

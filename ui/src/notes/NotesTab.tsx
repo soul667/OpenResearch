@@ -4267,6 +4267,8 @@ export function NotesTab({
       const baseline = syncedNotesRef.current;
       const byId = new Map(baseline.map((note) => [note.id, note]));
       const remote = snapshot.revision ? snapshot.notes : snapshot.notes.map((note) => {
+        // A restored draft in the cache has not been acknowledged by the legacy server.
+        if (!hydratedRef.current && pendingEdits.has(note.id)) return note;
         const known = byId.get(note.id);
         return known && known.updatedAt > note.updatedAt ? known : note;
       });

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createReactBlockSpec } from "@blocknote/react";
 import { Menu } from "@base-ui/react/menu";
 import {
@@ -7,7 +7,9 @@ import {
   Code2,
   Copy,
   CornerDownLeft,
+  GitBranch,
   ListFilter,
+  ListTree,
   MessageSquareText,
   Plus,
   RotateCcw,
@@ -20,7 +22,13 @@ import { copyToClipboard } from "../clipboard";
 import { MenuItem, showAlert } from "../components/ui";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { useWorkspace } from "../workspace";
-import { BUG_PRIORITIES, BUG_STATUSES, hasBugFilters, tagsFor, updateTaskProps, type UpdateTaskIssues, type BugFilters, type BugIssue } from "./bugLedgerModel";
+import BugLedgerPane from "./BugLedgerPane";
+import {
+  BUG_PRIORITIES, BUG_STATUSES, hasBugFilters, parseBugViewState, serializeBugViewState, tagsFor, toggleBugTagFilter, updateTaskProps,
+  type UpdateTaskIssues, type BugFilters, type BugIssue, type BugViewState,
+} from "./bugLedgerModel";
+import PaperListPane from "./PaperListPane";
+import { PAPER_PRIORITIES, PAPER_STATUSES, hasPaperFilters, paperTagsFor, updatePaperListProps, type PaperFilters, type PaperItem, type UpdatePaperItems } from "./paperListModel";
 import { FolioCapsule, useCapsulePinActions } from "./FolioCapsule";
 import { NotesHostContext } from "./NotesContext";
 import { CapsuleIconButton, LatexFigureCaption, OpenBlockTabButton } from "./NotesUiPrimitives";
@@ -32,8 +40,6 @@ import {
   CORE_NATIVE_COMPONENTS,
   type NoteComponentEntry,
 } from "./widgetTypes";
-
-const LazyBugLedgerPane = lazy(() => import("./BugLedgerPane"));
 
 const BUG_FILTERS_CHANGED = "orx:notes-bug-filters-changed";
 const transientBugFilters = new Map<string, string>();
@@ -50,6 +56,31 @@ function readBugFilters(key: string): string {
 function parseBugFilters(raw: string): BugFilters {
   try {
     const stored = JSON.parse(raw) as Partial<Record<keyof BugFilters, unknown>> | null;
+    return {
+      statuses: Array.isArray(stored?.statuses) ? stored.statuses : undefined,
+      priorities: Array.isArray(stored?.priorities) ? stored.priorities : undefined,
+      tags: Array.isArray(stored?.tags) ? stored.tags : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+const PAPER_FILTERS_CHANGED = "orx:notes-paper-filters-changed";
+const transientPaperFilters = new Map<string, string>();
+
+function readPaperFilters(key: string): string {
+  if (typeof window === "undefined") return "{}";
+  try {
+    return transientPaperFilters.get(key) ?? window.localStorage.getItem(key) ?? "{}";
+  } catch {
+    return transientPaperFilters.get(key) ?? "{}";
+  }
+}
+
+function parsePaperFilters(raw: string): PaperFilters {
+  try {
+    const stored = JSON.parse(raw) as Partial<Record<keyof PaperFilters, unknown>> | null;
     return {
       statuses: Array.isArray(stored?.statuses) ? stored.statuses : undefined,
       priorities: Array.isArray(stored?.priorities) ? stored.priorities : undefined,
@@ -94,6 +125,97 @@ function useBugFilters(key: string | null) {
       transientBugFilters.set(key, serialized);
     }
     window.dispatchEvent(new CustomEvent(BUG_FILTERS_CHANGED, { detail: key }));
+  }, [key]);
+  return [filters, setFilters] as const;
+}
+
+const BUG_VIEW_CHANGED = "orx:notes-bug-view-changed";
+const transientBugView = new Map<string, string>();
+
+function readBugView(key: string | null): string {
+  if (!key || typeof window === "undefined") return "";
+  try {
+    return transientBugView.get(key) ?? window.localStorage.getItem(key) ?? "";
+  } catch {
+    return transientBugView.get(key) ?? "";
+  }
+}
+
+function useBugViewState(key: string | null) {
+  const getSnapshot = useCallback(() => readBugView(key), [key]);
+  const subscribe = useCallback((notify: () => void) => {
+    if (!key) return () => {};
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === key || event.key === null) {
+        transientBugView.delete(key);
+        notify();
+      }
+    };
+    const onChange = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === key) notify();
+    };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener(BUG_VIEW_CHANGED, onChange);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener(BUG_VIEW_CHANGED, onChange);
+    };
+  }, [key]);
+  const raw = useSyncExternalStore(subscribe, getSnapshot, () => "");
+  const viewState = useMemo(() => parseBugViewState(raw), [raw]);
+  const patchViewState = useCallback((patch: Partial<BugViewState>) => {
+    if (!key) return;
+    const next = serializeBugViewState({ ...parseBugViewState(readBugView(key)), ...patch });
+    try {
+      window.localStorage.setItem(key, next);
+      transientBugView.delete(key);
+    } catch {
+      transientBugView.set(key, next);
+    }
+    window.dispatchEvent(new CustomEvent(BUG_VIEW_CHANGED, { detail: key }));
+  }, [key]);
+  return [viewState, patchViewState] as const;
+}
+
+const BUG_VIEW_MODES = [
+  { mode: "list", label: "列表", title: "列表视图", Icon: ListTree },
+  { mode: "mindmap", label: "导图", title: "思维导图", Icon: GitBranch },
+] as const;
+
+function usePaperFilters(key: string | null) {
+  const getSnapshot = useCallback(() => key ? readPaperFilters(key) : "{}", [key]);
+  const subscribe = useCallback((notify: () => void) => {
+    if (!key) return () => {};
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === key || event.key === null) {
+        transientPaperFilters.delete(key);
+        notify();
+      }
+    };
+    const onChange = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === key) notify();
+    };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener(PAPER_FILTERS_CHANGED, onChange);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener(PAPER_FILTERS_CHANGED, onChange);
+    };
+  }, [key]);
+  const raw = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const filters = useMemo(() => parsePaperFilters(raw), [raw]);
+  const setFilters = useCallback((update: (current: PaperFilters) => PaperFilters) => {
+    if (!key) return;
+    const next = update(parsePaperFilters(readPaperFilters(key)));
+    const serialized = hasPaperFilters(next) ? JSON.stringify(next) : "{}";
+    try {
+      if (serialized === "{}") window.localStorage.removeItem(key);
+      else window.localStorage.setItem(key, serialized);
+      transientPaperFilters.delete(key);
+    } catch {
+      transientPaperFilters.set(key, serialized);
+    }
+    window.dispatchEvent(new CustomEvent(PAPER_FILTERS_CHANGED, { detail: key }));
   }, [key]);
   return [filters, setFilters] as const;
 }
@@ -358,6 +480,13 @@ export const createWidgetBlock = createReactBlockSpec(
       const bugFilterKey = isBugList
         ? `orx:notes-bug-filters:${JSON.stringify([host.currentNoteId ?? null, props.block.id])}`
         : null;
+      const bugLayoutKey = isBugList
+        ? `orx:notes-bug-layout:${JSON.stringify([host.currentNoteId ?? null, props.block.id])}`
+        : null;
+      const bugViewKey = isBugList
+        ? `orx:notes-bug-view:${JSON.stringify([host.currentNoteId ?? null, props.block.id])}`
+        : null;
+      const [bugViewState, patchBugViewState] = useBugViewState(bugViewKey);
       const [bugFilters, setBugFilters] = useBugFilters(bugFilterKey);
       const [bugCreateRequest, setBugCreateRequest] = useState<number | null>(null);
       const bugRequestCounter = useRef(0);
@@ -369,6 +498,7 @@ export const createWidgetBlock = createReactBlockSpec(
       const resetBugFilters = useCallback(() => setBugFilters(() => ({})), [setBugFilters]);
       const toggleBugFilter = useCallback((category: "statuses" | "priorities" | "tags", value: string | null) => {
         setBugFilters((current) => {
+          if (category === "tags") return toggleBugTagFilter(current, value);
           const values = (current[category] ?? []) as (string | null)[];
           const next = values.includes(value) ? values.filter((entry) => entry !== value) : [...values, value];
           return { ...current, [category]: next } as BugFilters;
@@ -389,6 +519,51 @@ export const createWidgetBlock = createReactBlockSpec(
           props: { propsJson: updateTaskProps(current.props.propsJson, update) },
         });
       }, [editable, onUpdateTaskIssues, props.block.id, props.editor]);
+
+      const isPaperList = componentId === "paper-list";
+      const { onUpdatePaperItems } = host;
+      const canEditPapers = editable || Boolean(onUpdatePaperItems);
+      const paperTags = useMemo(() => {
+        if (!isPaperList || !Array.isArray(parsedProps.items)) return [];
+        return [...new Set((parsedProps.items as PaperItem[]).flatMap(paperTagsFor))].sort((a, b) => a.localeCompare(b));
+      }, [isPaperList, parsedProps.items]);
+      const paperFilterKey = isPaperList
+        ? `orx:notes-paper-filters:${JSON.stringify([host.currentNoteId ?? null, props.block.id])}`
+        : null;
+      const paperLayoutKey = isPaperList
+        ? `orx:notes-paper-layout:${JSON.stringify([host.currentNoteId ?? null, props.block.id])}`
+        : null;
+      const [paperFilters, setPaperFilters] = usePaperFilters(paperFilterKey);
+      const [paperCreateRequest, setPaperCreateRequest] = useState<number | null>(null);
+      const paperRequestCounter = useRef(0);
+      const papersFilters = useMemo<PaperFilters>(() => ({
+        ...paperFilters,
+        tags: paperFilters.tags?.filter((tag) => tag === null || paperTags.includes(tag)),
+      }), [paperFilters, paperTags]);
+      const paperFiltering = hasPaperFilters(papersFilters);
+      const resetPaperFilters = useCallback(() => setPaperFilters(() => ({})), [setPaperFilters]);
+      const togglePaperFilter = useCallback((category: "statuses" | "priorities" | "tags", value: string | null) => {
+        setPaperFilters((current) => {
+          const values = (current[category] ?? []) as (string | null)[];
+          const next = values.includes(value) ? values.filter((entry) => entry !== value) : [...values, value];
+          return { ...current, [category]: next } as PaperFilters;
+        });
+      }, [setPaperFilters]);
+      const consumePaperCreateRequest = useCallback((id: number) => {
+        setPaperCreateRequest((request) => request === id ? null : request);
+      }, []);
+      const updatePaperItems = useCallback((update: UpdatePaperItems) => {
+        if (onUpdatePaperItems) {
+          onUpdatePaperItems(props.block.id, update);
+          return;
+        }
+        if (!editable) return;
+        const current = props.editor.getBlock(props.block.id);
+        if (!current || current.type !== "widget" || current.props.componentId !== "paper-list") return;
+        props.editor.updateBlock(current, {
+          props: { propsJson: updatePaperListProps(current.props.propsJson, update) },
+        });
+      }, [editable, onUpdatePaperItems, props.block.id, props.editor]);
 
       const [drawer, setDrawer] = useState<"none" | "iterate" | "props" | "code">("none");
       const [iteratePrompt, setIteratePrompt] = useState("");
@@ -751,6 +926,19 @@ export const createWidgetBlock = createReactBlockSpec(
               <>
                 {isBugList && (
                   <>
+                    <div data-bug-view-mode-toggle role="group" aria-label="任务视图" className="flex shrink-0 items-center gap-0.5 rounded-md border border-border-variant bg-surface p-0.5">
+                      {BUG_VIEW_MODES.map(({ mode, label, title, Icon }) => (
+                        <button key={mode} type="button" data-bug-view-mode={mode} aria-pressed={bugViewState.mode === mode}
+                          aria-label={title} title={title}
+                          className="inline-flex h-5 cursor-pointer items-center gap-1 whitespace-nowrap rounded px-1.5 text-2xs font-medium text-subtext hover:text-text focus-visible:outline-2 focus-visible:outline-focus aria-pressed:bg-text aria-pressed:text-background"
+                          onClick={() => {
+                            if (localCollapsed) toggleCollapsed();
+                            patchBugViewState({ mode });
+                          }}>
+                          <Icon size={12} aria-hidden="true" />{label}
+                        </button>
+                      ))}
+                    </div>
                     <Menu.Root>
                       <Menu.Trigger
                         aria-label="筛选任务"
@@ -805,12 +993,82 @@ export const createWidgetBlock = createReactBlockSpec(
                     {canEditTasks && (
                       <CapsuleIconButton
                         title="新建任务"
+                        className="group w-auto! shrink-0 gap-1 whitespace-nowrap px-1.5 text-xs"
                         onClick={() => {
                           if (localCollapsed) toggleCollapsed();
                           setBugCreateRequest(++bugRequestCounter.current);
                         }}
                       >
-                        <Plus size={12} />
+                        <Plus size={12} aria-hidden="true" />
+                        <span className="text-subtext group-hover:text-text">新建</span>
+                      </CapsuleIconButton>
+                    )}
+                  </>
+                )}
+                {isPaperList && (
+                  <>
+                    <Menu.Root>
+                      <Menu.Trigger
+                        aria-label="筛选文献"
+                        title="筛选文献"
+                        className={`flex h-6 w-6 cursor-pointer items-center justify-center rounded transition-colors hover:bg-surface hover:text-text focus-visible:outline-2 focus-visible:outline-focus ${paperFiltering ? "bg-surface text-text" : "text-subtext"}`}
+                      >
+                        <ListFilter size={12} />
+                      </Menu.Trigger>
+                      <Menu.Portal container={portalContainer}>
+                        <Menu.Positioner side="bottom" align="end" sideOffset={5} className="z-100">
+                          <Menu.Popup
+                            aria-label="筛选文献"
+                            className="option-menu min-w-36 max-h-(--available-height) overflow-y-auto rounded-md border border-border bg-background p-1 shadow-menu outline-none"
+                          >
+                            {([
+                              { category: "statuses", title: "阅读状态", allLabel: "全部状态", selected: (papersFilters.statuses ?? []) as readonly (string | null)[], choices: PAPER_STATUSES.map((status) => [status, status]), stored: (value: string) => value },
+                              { category: "priorities", title: "优先级", allLabel: "全部优先级", selected: (papersFilters.priorities ?? []) as readonly (string | null)[], choices: [...PAPER_PRIORITIES, ["unset", "未设置"]], stored: (value: string) => value },
+                              { category: "tags", title: "标签", allLabel: "全部标签", selected: (papersFilters.tags ?? []) as readonly (string | null)[], choices: [...paperTags.map((tag) => ["tag:" + tag, tag]), ["untagged", "无标签"]], stored: (value: string) => value === "untagged" ? null : value.slice(4) },
+                            ] as const).map(({ category, title, allLabel, selected, choices, stored }) => (
+                              <div key={category}>
+                                <div className="flex items-center justify-between gap-2 px-2 pt-1 text-xs text-muted">
+                                  <span>{title}</span>
+                                  <Menu.Item nativeButton render={<MenuItem size="compact" active={!selected.length} className="h-5 px-1 text-xs" />}
+                                    onClick={() => setPaperFilters((current) => ({ ...current, [category]: [] }))}>
+                                    {allLabel}
+                                  </Menu.Item>
+                                </div>
+                                {choices.map(([key, label]) => (
+                                  <Menu.CheckboxItem
+                                    key={key}
+                                    checked={selected.includes(stored(key))}
+                                    onCheckedChange={() => {
+                                      togglePaperFilter(category, stored(key));
+                                      if (localCollapsed) toggleCollapsed();
+                                    }}
+                                    nativeButton
+                                    render={<MenuItem size="compact" className="justify-between gap-3 data-highlighted:bg-surface" />}
+                                  >
+                                    <span className="truncate">{label}</span>
+                                    <Menu.CheckboxItemIndicator className="shrink-0"><Check size={13} /></Menu.CheckboxItemIndicator>
+                                  </Menu.CheckboxItem>
+                                ))}
+                              </div>
+                            ))}
+                            {paperFiltering && (
+                              <Menu.Item nativeButton render={<MenuItem size="compact" />} onClick={resetPaperFilters}>清除筛选</Menu.Item>
+                            )}
+                          </Menu.Popup>
+                        </Menu.Positioner>
+                      </Menu.Portal>
+                    </Menu.Root>
+                    {canEditPapers && (
+                      <CapsuleIconButton
+                        title="新建文献专题"
+                        className="group w-auto! shrink-0 gap-1 whitespace-nowrap px-1.5 text-xs"
+                        onClick={() => {
+                          if (localCollapsed) toggleCollapsed();
+                          setPaperCreateRequest(++paperRequestCounter.current);
+                        }}
+                      >
+                        <Plus size={12} aria-hidden="true" />
+                        <span className="text-subtext group-hover:text-text">新建</span>
                       </CapsuleIconButton>
                     )}
                   </>
@@ -892,18 +1150,34 @@ export const createWidgetBlock = createReactBlockSpec(
           >
             <div className={fullscreen ? "mx-auto w-full max-w-5xl" : undefined}>
               {isBugList ? (
-                <Suspense fallback={null}>
-                  <LazyBugLedgerPane
-                    data={parsedProps}
-                    editable={canEditTasks}
-                    dark={resolveNotesTheme(boxRef.current).dark}
-                    filters={filters}
-                    onResetFilters={resetBugFilters}
-                    createRequest={bugCreateRequest}
-                    onConsumeCreate={consumeBugCreateRequest}
-                    updateIssues={updateBugIssues}
-                  />
-                </Suspense>
+                <BugLedgerPane
+                  data={parsedProps}
+                  editable={canEditTasks}
+                  dark={resolveNotesTheme(boxRef.current).dark}
+                  filters={filters}
+                  onResetFilters={resetBugFilters}
+                  createRequest={bugCreateRequest}
+                  onConsumeCreate={consumeBugCreateRequest}
+                  updateIssues={updateBugIssues}
+                  layoutKey={bugLayoutKey}
+                  viewState={bugViewState}
+                  onChangeViewState={patchBugViewState}
+                  onToggleTagFilter={(tag) => toggleBugFilter("tags", tag)}
+                  heightPx={fullscreen ? 0 : activeHeightPx}
+                />
+              ) : isPaperList ? (
+                <PaperListPane
+                  data={parsedProps}
+                  editable={canEditPapers}
+                  dark={resolveNotesTheme(boxRef.current).dark}
+                  filters={papersFilters}
+                  onResetFilters={resetPaperFilters}
+                  createRequest={paperCreateRequest}
+                  onConsumeCreate={consumePaperCreateRequest}
+                  updateItems={updatePaperItems}
+                  layoutKey={paperLayoutKey}
+                  heightPx={fullscreen ? 0 : activeHeightPx}
+                />
               ) : (
                 <SandboxedWidgetFrame
                   entry={entry}

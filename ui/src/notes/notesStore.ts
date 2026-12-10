@@ -1,4 +1,6 @@
 import { pruneBlockDefaults } from "./blockActionHelpers.ts";
+import { preservePendingTaskBodies } from "./bugLedgerModel.ts";
+import { preservePendingPaperBodies } from "./paperListModel.ts";
 import type { NoteDatabaseConfig } from "./notesDatabase.ts";
 
 export type NoteFontStyle = "latex" | "sans" | "serif" | "mono";
@@ -526,7 +528,7 @@ export function updateKnowledgeNote(
   >,
 ): KnowledgeNote[] {
   return notes.map((note) =>
-    note.id === id ? { ...note, ...patch, updatedAt: Date.now() } : note,
+    note.id === id ? { ...note, ...patch, updatedAt: Math.max(Date.now(), note.updatedAt + 1) } : note,
   );
 }
 
@@ -823,6 +825,132 @@ export function alphaXivAbsUrl(paperId: string): string {
   return `https://alphaxiv.org/abs/${encodeURIComponent(paperId.replace(/v\d+$/i, ""))}`;
 }
 
+const blockShape = (block: NoteBlockLike) => JSON.stringify(pruneBlockDefaults(block));
+
+function textEdit(base: string, edited: string) {
+  let start = 0;
+  while (start < base.length && start < edited.length && base[start] === edited[start]) start++;
+  let end = base.length;
+  let editedEnd = edited.length;
+  while (end > start && editedEnd > start && base[end - 1] === edited[editedEnd - 1]) {
+    end--;
+    editedEnd--;
+  }
+  return { start, end, text: edited.slice(start, editedEnd) };
+}
+
+function mergeBlockContent(base: unknown, draft: unknown, incoming: unknown): unknown {
+  // Rich inline structure can only be combined safely when the same plain-text run survives.
+  const plainText = (content: unknown) => {
+    if (content === undefined) return "";
+    if (typeof content === "string") return content;
+    if (!Array.isArray(content) || content.length !== 1) return null;
+    const item = content[0];
+    return item?.type === "text" && typeof item.text === "string" &&
+      Object.keys(item.styles ?? {}).length === 0 ? item.text : null;
+  };
+  const originalText = plainText(base);
+  const draftText = plainText(draft);
+  const incomingText = plainText(incoming);
+  if (originalText === null || draftText === null || incomingText === null) return draft;
+  const localEdit = textEdit(originalText, draftText);
+  const remoteEdit = textEdit(originalText, incomingText);
+  const [first, second] = localEdit.start <= remoteEdit.start
+    ? [localEdit, remoteEdit] : [remoteEdit, localEdit];
+  // Keep the active draft for overlapping edits. The saved remote revision is in note history.
+  if (first.end > second.start || first.start === second.start) return draft;
+  const text = originalText.slice(0, first.start) + first.text +
+    originalText.slice(first.end, second.start) + second.text + originalText.slice(second.end);
+  return typeof draft === "string" ? text : [{ type: "text", text, styles: {} }];
+}
+
+function rebaseNoteBlocks(
+  baseline: readonly NoteBlockLike[],
+  local: readonly NoteBlockLike[],
+  remote: NoteBlockLike[],
+): NoteBlockLike[] {
+  const baseShape = baseline.map(blockShape);
+  const localShape = local.map(blockShape);
+  const remoteShape = remote.map(blockShape);
+  const baseJson = JSON.stringify(baseShape);
+  if (JSON.stringify(localShape) === baseJson) return remote;
+  const remoteJson = JSON.stringify(remoteShape);
+  if (JSON.stringify(localShape) === remoteJson) return remote;
+  if (remoteJson === baseJson) return [...local];
+
+  const before = new Map(baseline.flatMap((block, i) => block.id ? [[block.id, { block, shape: baseShape[i] }]] : []));
+  const drafts = new Map(local.flatMap((block, i) => block.id ? [[block.id, { block, shape: localShape[i] }]] : []));
+  const merged = remote.flatMap((block, i) => {
+    if (!block.id) return [block];
+    const base = before.get(block.id);
+    if (!base) return [block];
+    const draft = drafts.get(block.id);
+    if (base.shape === remoteShape[i]) return draft ? [draft.block] : [];
+    if (!draft || draft.shape === base.shape || draft.shape === remoteShape[i]) return [block];
+
+    const original = pruneBlockDefaults(base.block);
+    const edited = pruneBlockDefaults(draft.block);
+    const incoming = pruneBlockDefaults(block);
+    const children = rebaseNoteBlocks(base.block.children ?? [], draft.block.children ?? [], block.children ?? []);
+    const withChildren = children.length || block.children ? { children } : {};
+    if (draft.block.type !== block.type || draft.block.type !== base.block.type) return [{ ...block, ...withChildren }];
+
+    const originalContent = JSON.stringify(original.content);
+    const editedContent = JSON.stringify(edited.content);
+    const incomingContent = JSON.stringify(incoming.content);
+    let content = block.content;
+    if (editedContent !== originalContent && editedContent !== incomingContent) {
+      content = originalContent === incomingContent ? draft.block.content
+        : mergeBlockContent(original.content, edited.content, incoming.content);
+    }
+    return [{ ...block, content, ...withChildren }];
+  });
+
+  let after = -1;
+  const seen = new Set(remote.flatMap((block) => block.id ? [block.id] : []));
+  for (const block of local) {
+    if (!block.id) continue;
+    const present = merged.findIndex((entry) => entry.id === block.id);
+    if (present !== -1) {
+      after = present;
+    } else if (!before.has(block.id) && !seen.has(block.id)) {
+      merged.splice(++after, 0, block);
+    }
+  }
+  return JSON.stringify(merged.map(blockShape)) === remoteJson ? remote : merged;
+}
+
+export function rebasePendingNotes(
+  baseline: readonly KnowledgeNote[],
+  local: readonly KnowledgeNote[],
+  remote: KnowledgeNote[],
+): KnowledgeNote[] {
+  const before = new Map(baseline.map((note) => [note.id, note]));
+  const drafts = new Map(local.map((note) => [note.id, note]));
+  const remoteIds = new Set(remote.map((note) => note.id));
+  const created = local.filter((note) => !before.has(note.id) && !remoteIds.has(note.id));
+  let changed = created.length > 0;
+
+  const rebased = remote.map((note) => {
+    const base = before.get(note.id);
+    const draft = drafts.get(note.id);
+    if (!draft || note.locked || note.deletedAt || draft === base) return note;
+    if (!base) {
+      if (draft.updatedAt <= note.updatedAt) return note;
+      changed = true;
+      return draft;
+    }
+
+    const title = draft.title !== base.title && note.title === base.title ? draft.title : note.title;
+    const remoteBlocks = preservePendingPaperBodies(base.blocks, draft.blocks, preservePendingTaskBodies(base.blocks, draft.blocks, note.blocks));
+    const blocks = rebaseNoteBlocks(base.blocks, draft.blocks, remoteBlocks);
+    if (title === note.title && blocks === note.blocks) return note;
+    changed = true;
+    return { ...note, title, blocks, updatedAt: Math.max(Date.now(), note.updatedAt + 1) };
+  });
+  return changed ? [...created, ...rebased] : remote;
+}
+
 /** Dev-bridge persistence helpers (gracefully fall back to /api/notes when running under full `orx`). */
 export async function fetchRemoteKnowledgeNotes(
   apiFallback?: () => Promise<{ folders: NoteFolder[]; notes: KnowledgeNote[] }>,
@@ -863,7 +991,7 @@ export async function fetchRemoteKnowledgeNotes(
 export async function syncRemoteKnowledgeNotes(
   payload: { folders: NoteFolder[]; notes: KnowledgeNote[] },
   apiFallback?: (body: { folders: NoteFolder[]; notes: KnowledgeNote[] }) => Promise<unknown>,
-): Promise<void> {
+): Promise<"saved" | "conflict" | "unavailable"> {
   const compactPayload = {
     folders: payload.folders,
     notes: compactNotesForStorage(payload.notes),
@@ -874,17 +1002,22 @@ export async function syncRemoteKnowledgeNotes(
       headers: { "content-type": "application/json" },
       body: JSON.stringify(compactPayload),
     });
-    if (devRes.ok) return;
+    if (devRes.ok && (devRes.headers.get("content-type") ?? "").includes("application/json")) {
+      const result = (await devRes.json()) as { mergedExternal?: boolean };
+      return result.mergedExternal === true ? "conflict" : "saved";
+    }
   } catch {
     // Fall through to backend API
   }
   if (apiFallback) {
     try {
       await apiFallback(compactPayload);
+      return "saved";
     } catch {
       // Offline / dev fallback keeps localStorage as truth
     }
   }
+  return "unavailable";
 }
 
 export const MEDIA_ASSET_NOTE_ID = "note_media_assets";

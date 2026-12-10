@@ -185,6 +185,8 @@ export function CapsuleIconButton({
   active = false,
   disabled = false,
   ariaPressed,
+  ariaExpanded,
+  ariaControls,
   className = "",
   children,
 }: {
@@ -194,6 +196,8 @@ export function CapsuleIconButton({
   active?: boolean;
   disabled?: boolean;
   ariaPressed?: boolean;
+  ariaExpanded?: boolean;
+  ariaControls?: string;
   className?: string;
   children: React.ReactNode;
 }) {
@@ -205,6 +209,8 @@ export function CapsuleIconButton({
       title={title}
       aria-label={ariaLabel ?? title}
       aria-pressed={ariaPressed}
+      aria-expanded={ariaExpanded}
+      aria-controls={ariaControls}
       className={`flex h-6 w-6 cursor-pointer items-center justify-center rounded transition-colors hover:bg-surface hover:text-text disabled:opacity-45 ${
         active ? "bg-surface text-text" : "text-muted"
       } ${className}`}

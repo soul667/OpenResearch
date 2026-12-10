@@ -110,6 +110,7 @@ import {
   Film,
   FlaskConical,
   FolderPlus,
+  GitBranch,
   Plus,
   SquarePen,
   CircleCheck,
@@ -3787,6 +3788,25 @@ function ForkControls({
           </Tooltip>
         )}
       </div>
+      <Tooltip
+        interactive
+        content={
+          editDisabled
+            ? "当前 agent 不可用，暂时无法创建分支"
+            : pagerDisabled
+              ? "发送时会停止当前生成，并从这条消息创建新分支"
+              : "编辑这条消息并创建新分支"
+        }
+      >
+        <IconButton
+          size="small"
+          aria-label="新建分支"
+          disabled={editDisabled}
+          onClick={onEdit}
+        >
+          <GitBranch size={14} />
+        </IconButton>
+      </Tooltip>
       <Tooltip interactive content={m.chat_panel_edit_and_re_send()}>
         <IconButton size="small"
           aria-label={m.chat_panel_edit_and_re_send()}
@@ -7531,7 +7551,10 @@ export function ChatPanel({
   }, [projectId, state.busySessions, sessions, activeId, mainView]);
 
   const busy = activeId ? state.busySessions.has(activeId) : false;
-  const canFork = !busy && !!activeHarness?.agentReady;
+  // Editing is the branch gesture. It stays available while a turn runs; sending
+  // the edit stops that turn first, so a long or stuck generation cannot lock
+  // the user out of forking.
+  const canFork = !!activeHarness?.agentReady;
   const hasPendingTailTool = busy && streamTailTool(messages) != null;
   const hasStreamingText = busy && streamTailIsText(messages);
   // Messages the user parked behind the running turn (oldest first), and steers
@@ -8430,10 +8453,26 @@ export function ChatPanel({
   };
 
   const forkTurn = useCallback(
-    (messageId: string, text: string) => {
-      if (!activeId || busy || !activeHarness?.agentReady) return;
+    async (messageId: string, text: string) => {
+      if (!activeId || !activeHarness?.agentReady) return;
       const sid = activeId;
       pinTranscriptToBottom();
+      if (busy) {
+        try {
+          await mutInterruptChat.runAsHeadlessPromise(workspace, sid, {});
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : String(err);
+          dispatch({ type: "localError", sessionId: sid, text: m.chat_stop_failed({ error: ltr(detail) }) });
+          return;
+        }
+        // Stop resolves once the turn is cancelled; wait for the slot to release
+        // before the fork claims it, so a fast click cannot race the backend.
+        for (let attempt = 0; attempt < 50; attempt += 1) {
+          const current = await workspace.api.getChatSession(sid).catch(() => null);
+          if (current && !current.busy) break;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+      }
       mutForkChatTurn.runWithOptions(workspace, { id: sid, projectId }, messageId, text, {
         onError: (err) => {
           const detail = err instanceof Error ? err.message : String(err);

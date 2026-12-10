@@ -1,3 +1,5 @@
+import { loadChatAppearance, resolveChatAppearance } from "./chatAppearance";
+
 export interface NoteComponentPropField {
   type: "string" | "number" | "boolean" | "json";
   label: string;
@@ -66,6 +68,7 @@ export const CORE_NATIVE_COMPONENTS: readonly CoreNativeComponentMeta[] = [
       widthPx: 0,
       heightPx: 420,
       heightMode: "normal",
+      ...resolveChatAppearance(),
     },
   },
   {
@@ -131,6 +134,9 @@ export function buildCoreNativeBlock(
         merged[key] = val;
       }
     }
+  }
+  if (spec.blockType === "chatEmbed") {
+    Object.assign(merged, resolveChatAppearance({ ...loadChatAppearance(), ...overrideProps }));
   }
   return { type: spec.blockType, props: merged };
 }
@@ -1317,6 +1323,58 @@ export const STARTER_COMPONENTS: readonly NoteComponentEntry[] = [
     startTicker(shots);
   }
 
+  render(window.orxWidget.props);
+  window.orxWidget.onProps(render);
+</script>`,
+  },
+  {
+    manifest: {
+      id: "paper-list",
+      name: "paper 列表",
+      icon: "📚",
+      description: "三栏文献分组与精读列表：支持无限层级文件夹分组，右栏无缝切换 alphaXiv 摘要、PDF 与笔记。",
+      slashCommand: "paper-list",
+      version: "1.0.0",
+      author: "builtin",
+      defaultHeight: 420,
+      defaultProps: { items: [] },
+      updatedAt: 1733400000000,
+    },
+    // Static fallback sketch: inside Noted the native three-pane list renders instead.
+    code: `<style>
+  .paper-list { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow: hidden; }
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+  .title { font-size: 13px; font-weight: 600; color: var(--text); }
+  .hint { font-size: 11px; color: var(--muted); }
+  .grid { display: grid; grid-template-columns: 1fr 1fr 1.4fr; }
+  .col { padding: 10px 12px; border-inline-end: 1px solid var(--border); min-width: 0; }
+  .col:last-child { border-inline-end: 0; }
+  .label { font-size: 11px; font-weight: 600; color: var(--subtext); margin-bottom: 6px; }
+  .row { font-size: 12px; color: var(--text); padding: 3px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row.muted { color: var(--muted); }
+</style>
+<div class="paper-list">
+  <div class="head">
+    <span class="title">paper 列表</span>
+    <span class="hint" id="count"></span>
+  </div>
+  <div class="grid">
+    <div class="col"><div class="label">文献专题</div><div id="roots" class="row muted">暂无文献专题</div></div>
+    <div class="col"><div class="label">文件夹与文献</div><div id="tree" class="row muted">在 Noted 中打开以浏览分类</div></div>
+    <div class="col"><div class="label">文献详情</div><div class="row muted">alphaXiv 摘要 · PDF · 阅读笔记</div></div>
+  </div>
+</div>
+<script>
+  function render(props) {
+    const items = Array.isArray(props.items) ? props.items : [];
+    const roots = items.filter((item) => !item.parentId);
+    document.getElementById("count").textContent = items.length ? items.length + " 篇文献" : "无限层级分组";
+    const rootsEl = document.getElementById("roots");
+    if (roots.length) {
+      rootsEl.className = "row";
+      rootsEl.textContent = roots.map((item) => item.title).join(" · ");
+    }
+  }
   render(window.orxWidget.props);
   window.orxWidget.onProps(render);
 </script>`,

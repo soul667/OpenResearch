@@ -27,6 +27,8 @@ import {
   type NoteVersionSource,
 } from "./noteHistoryStore";
 import { countNoteStats, type NoteBlockLike } from "./notesStore";
+import { createMediaSemanticHost } from "./mediaSemanticHost";
+import { readOpenCodeGoWindows } from "./openCodeGoQuota";
 import {
   classifyUrlSource,
   extractWebClipFromHtml,
@@ -657,6 +659,17 @@ export function notesDevBridge(): Plugin {
     apply: "serve",
     configureServer(server) {
       ensureStarterComponents(componentsDir);
+      const semanticHost = createMediaSemanticHost(baseDir, stateFile);
+      server.middlewares.use("/__notes/media-semantic", (req, res) => semanticHost.handle(req, res, readBody));
+      const pruneSemanticIndex = () => {
+        try {
+          semanticHost.prune();
+        } catch (error) {
+          server.config.logger.warn(`Unable to prune local media search index: ${error}`);
+        }
+      };
+      pruneSemanticIndex();
+      let semanticPruneTimer: ReturnType<typeof setTimeout> | undefined;
       // A note may have been changed by an AI tool while no server was running: what is on disk now
       // belongs in its history all the same.
       void recordOutsideChanges("startup");
@@ -685,7 +698,11 @@ export function notesDevBridge(): Plugin {
           watch(baseDir, (_ev, filename) => {
             const isStateFile = !filename || filename.includes("notion-notes-dev.json");
             // An outside write can land right after one of ours, inside the quiet time below: record it now.
-            if (isStateFile) void recordOutsideChanges();
+            if (isStateFile) {
+              void recordOutsideChanges();
+              clearTimeout(semanticPruneTimer);
+              semanticPruneTimer = setTimeout(pruneSemanticIndex, 75);
+            }
             if (!isStateFile || Date.now() - lastSelfNotesWrite < 700) return;
             if (notesTimer) clearTimeout(notesTimer);
             notesTimer = setTimeout(() => {
@@ -712,6 +729,8 @@ export function notesDevBridge(): Plugin {
         // Ignore watch errors on unsupported filesystems
       }
       server.httpServer?.once("close", () => {
+        clearTimeout(semanticPruneTimer);
+        semanticHost.close();
         for (const w of watchers) {
           try {
             w.close();
@@ -858,6 +877,35 @@ export function notesDevBridge(): Plugin {
               }),
             );
           });
+      });
+
+      // DX Board already polls the local OpenCode Go account. Forward only quota windows.
+      server.middlewares.use("/__notes/opencode-go-usage", async (req, res) => {
+        res.setHeader("content-type", "application/json; charset=utf-8");
+        res.setHeader("cache-control", "no-store");
+        const site = req.headers["sec-fetch-site"];
+        if (site && site !== "same-origin" && site !== "none") {
+          res.statusCode = 403;
+          res.end(JSON.stringify({ windows: [] }));
+          return;
+        }
+        if (req.method !== "GET") {
+          res.statusCode = 405;
+          res.end(JSON.stringify({ windows: [] }));
+          return;
+        }
+
+        try {
+          const response = await fetch("http://127.0.0.1:9800/api/v1/quotas", {
+            signal: AbortSignal.timeout(3_000),
+            redirect: "error",
+          });
+          if (!response.ok) throw new Error("DX Board quota unavailable");
+          res.end(JSON.stringify({ windows: readOpenCodeGoWindows(await response.json()) }));
+        } catch {
+          res.statusCode = 503;
+          res.end(JSON.stringify({ windows: [] }));
+        }
       });
 
       // Antigravity account quota via official `agy usage --json` CLI (`/__notes/antigravity-usage`)
@@ -1505,6 +1553,14 @@ export function notesDevBridge(): Plugin {
         })();
       });
 
+      // Older gallery tabs can still have preview requests in flight.
+      for (const path of ["/__notes/favicon", "/__notes/frame-check", "/__notes/web-shot", "/__notes/warm-batch"]) {
+        server.middlewares.use(path, (_req, res) => {
+          res.statusCode = 410;
+          res.end();
+        });
+      }
+
       // Live SSE stream for MCP-driven component & note updates
       server.middlewares.use("/__notes/events", (req, res) => {
         if (req.method !== "GET") {
@@ -1519,7 +1575,9 @@ export function notesDevBridge(): Plugin {
         });
         res.write(`event: ready\ndata: {}\n\n`);
         sseClients.add(res);
-        req.on("close", () => sseClients.delete(res));
+        const cleanup = () => sseClients.delete(res);
+        req.on("close", cleanup);
+        res.on("close", cleanup);
       });
 
       // Component Registry CRUD (`/__notes/components` & `/__notes/components/:id`)

@@ -55,7 +55,7 @@ import { OpenBlockTabButton, SuggestionMenuFrame } from "./NotesUiPrimitives";
 import { createWebClipBlock } from "./NotesWebClip";
 import { createWidgetBlock } from "./NotesWidgetBlock";
 import { paperCitationSpec } from "./PaperCitationSystem";
-import type { NoteComponentEntry } from "./widgetTypes";
+import { buildCoreNativeBlock, type NoteComponentEntry } from "./widgetTypes";
 
 export interface NoteLinkContextValue {
   notes: readonly Pick<KnowledgeNote, "id" | "title" | "folderId">[];
@@ -1247,20 +1247,8 @@ export function getNotesSlashMenuItems(
       group: "常用",
       icon: <MessagesSquare size={13} />,
       onItemClick: () => {
-        insertOrUpdateBlockForSlashMenu(editor, {
-          type: "chatEmbed",
-          props: {
-            sessionId: "",
-            projectId: "",
-            title: "",
-            customTitle: "",
-            collapsed: false,
-            sideMapOpen: false,
-            widthPx: 0,
-            heightPx: 420,
-            heightMode: "normal",
-          },
-        });
+        const block = buildCoreNativeBlock("chat-embed");
+        if (block) insertOrUpdateBlockForSlashMenu(editor, block);
       },
     },
     {

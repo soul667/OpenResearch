@@ -30,6 +30,8 @@ import {
 } from "lucide-react";
 import { copyToClipboard } from "../clipboard";
 import { Button, showAlert } from "../components/ui";
+import { m } from "../paraglide/messages.js";
+import { loadChatAppearance, resolveChatAppearance, saveChatAppearance, type ChatAppearance } from "./chatAppearance";
 import {
   NOTES_LAZY_AUDIT,
   runFullNotesBenchReport,
@@ -78,7 +80,7 @@ const BUILTIN_NATIVE_COMPONENTS: readonly BuiltinNativeDef[] = [
     name: "嵌入对话 · 思维导图",
     slashCommand: "chat",
     category: "collab",
-    description: "将 OpenResearch 对话嵌入笔记，支持二维分支导图、划线评论与结论摘录",
+    description: "将 OpenResearch 对话嵌入笔记，支持二维分支导图、划线评论、结论摘录与独立调度副驾",
     sourceFile: "ui/src/notes/NotesChatEmbed.tsx",
     defaultProps: {
       sessionId: "",
@@ -89,6 +91,16 @@ const BUILTIN_NATIVE_COMPONENTS: readonly BuiltinNativeDef[] = [
       sideMapOpen: false,
       widthPx: 0,
       heightPx: 420,
+      mainPanePct: 0,
+      mapPanePct: 0,
+      assistantX: 0.985,
+      assistantY: 0.78,
+      assistantNotes: "",
+      assistantOutputs: "",
+      assistantSessionId: "",
+      assistantWide: false,
+      assistantQueue: "",
+      assistantAutoDispatch: false,
     },
     specs: {
       architecture: "FolioCapsule 折叠活页容器 + EmbeddedChatPane 流式会话 + ReactFlow 思维导图",
@@ -98,6 +110,8 @@ const BUILTIN_NATIVE_COMPONENTS: readonly BuiltinNativeDef[] = [
         "默认极简缩进分支列表，支持一键切换横向贝塞尔思维导图",
         "划选 AI 回复即刻弹出「评论 / 侧边分支 / 摘录」，并支持跨页悬浮窗",
         "内嵌模型与推理强度切换、agy 用量/上下文环与一键压缩",
+        "悬浮副驾拥有独立对话、模型与推理设置，按需同步主对话、导图、速记、收藏和队列上下文",
+        "调度台支持预设、跨对话派发与新分支执行；待发队列可排序，也可在主对话空闲时自动派发",
       ],
       shortcuts: "输入 /chat 插入 · 拖拽左右/底边调尺寸 · 点击右上角全屏",
     },
@@ -316,6 +330,14 @@ function inferWidgetCategory(entry: NoteComponentEntry): Exclude<CategoryId, "al
   return "media";
 }
 
+function parseNativeProps(text: string): Record<string, unknown> {
+  const value = JSON.parse(text || "{}");
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("默认数据必须是 JSON 对象 { ... }");
+  }
+  return value;
+}
+
 function NativeComponentPreview({
   componentId,
   propsText,
@@ -325,8 +347,7 @@ function NativeComponentPreview({
 }) {
   const parsed = useMemo<Record<string, unknown>>(() => {
     try {
-      const obj = JSON.parse(propsText || "{}");
-      return obj && typeof obj === "object" && !Array.isArray(obj) ? (obj as Record<string, unknown>) : {};
+      return parseNativeProps(propsText);
     } catch {
       return {};
     }
@@ -355,16 +376,17 @@ function NativeComponentPreview({
   }
 
   if (componentId === "chat-embed") {
-    const title = String(parsed.customTitle || parsed.title || "ProxyRecon Code Organization");
+    const title = String(parsed.customTitle || parsed.title || "OpenResearch");
+    const appearance = resolveChatAppearance(parsed);
     return (
-      <div className="rounded-lg border border-border-variant/70 bg-background p-3">
+      <div data-chat-theme={appearance.chatTheme} className="rounded-lg border border-border-variant/70 bg-background p-3">
         <div className="flex items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-1.5 font-medium text-text">
-            <span className="text-[10px] text-muted">▾</span>
+            <span className="text-2xs text-muted">▾</span>
             <span>{title}</span>
             <MessagesSquare size={11} className="text-muted" />
           </div>
-          <div className="flex items-center gap-1.5 font-mono text-[10px] text-muted">
+          <div className="flex items-center gap-1.5 font-mono text-2xs text-muted">
             <span className="inline-flex items-center gap-0.5 rounded bg-surface px-1.5 py-0.5">
               <GitBranch size={9.5} /> 3 分支
             </span>
@@ -372,10 +394,13 @@ function NativeComponentPreview({
           </div>
         </div>
         <div className="ms-2 mt-2 border-s border-border-variant/80 ps-3">
-          <div className="rounded-lg bg-surface/50 px-2.5 py-1.5 text-[11px] leading-relaxed text-subtext">
+          <div className="rounded-lg bg-surface/50 px-2.5 py-1.5 text-2xs leading-relaxed text-subtext">
             流式对话正文预览区 · 划选文字弹出「评论 / 侧边分支 / 摘录」，右侧可一键展开 4 种风格二维分支导图。
           </div>
-          <div className="mt-1.5 flex items-center justify-between rounded-lg border border-border-variant/80 bg-surface/25 px-2.5 py-1 text-[10.5px] text-muted">
+          <div
+            data-chat-composer-density={appearance.composerDensity}
+            className="mt-1.5 flex items-center justify-between rounded-lg border border-border-variant/80 bg-surface/25 px-3 py-2 text-xs text-subtext data-[chat-composer-density=compact]:px-2 data-[chat-composer-density=compact]:py-1"
+          >
             <span>继续追问，或在上方划选文字评论与分叉…</span>
             <span className="font-mono text-subtext">Gemini 4 · agy</span>
           </div>
@@ -390,20 +415,20 @@ function NativeComponentPreview({
       <div className="rounded-lg border border-border-variant/70 bg-background p-3">
         <div className="flex items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-1.5 font-medium text-text">
-            <span className="text-[10px] text-muted">▾</span>
-            <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-[10px] text-subtext">
+            <span className="text-2xs text-muted">▾</span>
+            <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-2xs text-subtext">
               arXiv:{pid}
             </span>
             <span className="truncate">文献精读折叠卡</span>
           </div>
-          <div className="flex items-center gap-1 text-[10px] text-muted">
+          <div className="flex items-center gap-1 text-2xs text-muted">
             <span className="rounded bg-surface px-1.5 py-0.5 text-text">AI 导读</span>
             <span className="px-1">原文 PDF</span>
             <span className="px-1">我的笔记</span>
             <span className="px-1">问 AI</span>
           </div>
         </div>
-        <div className="ms-2 mt-2 grid grid-cols-2 gap-1.5 border-s border-border-variant/80 ps-3 text-[10.5px]">
+        <div className="ms-2 mt-2 grid grid-cols-2 gap-1.5 border-s border-border-variant/80 ps-3 text-2xs">
           <div className="rounded bg-surface/45 px-2 py-1 text-subtext">
             <span className="font-medium text-text">研究问题</span> · 原位拆解论文核心动机
           </div>
@@ -421,13 +446,13 @@ function NativeComponentPreview({
       <div className="rounded-lg border border-border-variant/70 bg-background p-3">
         <div className="flex items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-1.5 font-medium text-text">
-            <span className="text-[10px] text-muted">▾</span>
-            <span className="rounded bg-surface px-1.5 py-0.5 text-[10px] text-subtext">{label}</span>
+            <span className="text-2xs text-muted">▾</span>
+            <span className="rounded bg-surface px-1.5 py-0.5 text-2xs text-subtext">{label}</span>
             <span>小红书口令 / 网页 / 传输助手卡片</span>
           </div>
-          <span className="text-[10px] text-muted">预览 · 批注 · 问 AI</span>
+          <span className="text-2xs text-muted">预览 · 批注 · 问 AI</span>
         </div>
-        <div className="ms-2 mt-2 border-s border-border-variant/80 ps-3 text-[11px] text-subtext">
+        <div className="ms-2 mt-2 border-s border-border-variant/80 ps-3 text-2xs text-subtext">
           粘贴小红书分享口令、公众号或 GitHub 链接即可自动解包标题、多图轮播与正文摘要，支持一键转存配图到素材库。
         </div>
       </div>
@@ -437,11 +462,11 @@ function NativeComponentPreview({
   const caption = String(parsed.caption || "图 1：实验对比结果");
   return (
     <div className="flex flex-col items-center gap-1.5 rounded-lg border border-border-variant/70 bg-background px-4 py-3">
-      <div className="flex h-16 w-full max-w-xs items-center justify-center rounded-md border border-dashed border-border-variant bg-surface/35 text-[11px] text-muted">
+      <div className="flex h-16 w-full max-w-xs items-center justify-center rounded-md border border-dashed border-border-variant bg-surface/35 text-2xs text-muted">
         <ImageIcon size={15} className="me-1.5" />
         <span>图片 / 视频科研素材画布（支持对称调宽与灯箱）</span>
       </div>
-      <div className="text-[11px] text-subtext">
+      <div className="text-2xs text-subtext">
         <span className="font-semibold text-text">Fig. 1.</span> {caption}
       </div>
     </div>
@@ -458,16 +483,16 @@ function InlineComponentBenchCard({
   return (
     <div className="rounded-xl border border-border-variant bg-surface/20 px-3 py-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-[11px] font-medium text-text">
+        <div className="flex items-center gap-1.5 text-2xs font-medium text-text">
           <Activity size={12} className="text-subtext" />
           <span>组件实时性能 Bench（耗时 & 内存占用）</span>
           <span
-            className={`rounded px-1.5 py-0.2 text-[10px] ${
+            className={`rounded px-1.5 py-0.2 text-2xs ${
               bench.grade === "fast"
-                ? "bg-emerald-500/10 text-emerald-500"
+                ? "bg-accent-green-subtle text-accent-green"
                 : bench.grade === "smooth"
-                  ? "bg-sky-500/10 text-sky-500"
-                  : "bg-amber-500/10 text-amber-500"
+                  ? "bg-accent-blue-subtle text-accent-blue"
+                  : "bg-accent-amber-subtle text-accent-amber"
             }`}
           >
             {bench.grade === "fast" ? "极快" : bench.grade === "smooth" ? "流畅" : "需关注"}
@@ -476,7 +501,7 @@ function InlineComponentBenchCard({
         <button
           type="button"
           onClick={onRerun}
-          className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-border-variant bg-background px-2 text-[10.5px] text-subtext hover:border-border hover:text-text"
+          className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-border-variant bg-background px-2 text-2xs text-subtext hover:border-border hover:text-text"
         >
           <Play size={10} />
           <span>重新测速</span>
@@ -485,35 +510,35 @@ function InlineComponentBenchCard({
 
       <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
         <div className="rounded-lg border border-border-variant/60 bg-background/70 px-2.5 py-1.5">
-          <div className="flex items-center gap-1 text-[10px] text-muted">
+          <div className="flex items-center gap-1 text-2xs text-muted">
             <Timer size={10} />
             <span>实测耗时 · {bench.workloadLabel}</span>
           </div>
           <div className="mt-0.5 flex items-baseline gap-2 font-mono tabular-nums">
             <span className="text-xs font-semibold text-text">{bench.avgMs.toFixed(4)} ms</span>
-            <span className="text-[10px] text-muted">{bench.opsPerSec.toLocaleString()} ops/s</span>
+            <span className="text-2xs text-muted">{bench.opsPerSec.toLocaleString()} ops/s</span>
           </div>
         </div>
 
         <div className="rounded-lg border border-border-variant/60 bg-background/70 px-2.5 py-1.5">
-          <div className="flex items-center gap-1 text-[10px] text-muted">
+          <div className="flex items-center gap-1 text-2xs text-muted">
             <Cpu size={10} />
             <span>内存占用</span>
           </div>
           <div className="mt-0.5 flex items-baseline gap-2 font-mono tabular-nums">
             <span className="text-xs font-semibold text-text">{bench.memKb.toFixed(1)} KB</span>
             {bench.heapUsedMb !== null && (
-              <span className="text-[10px] text-muted">Heap {bench.heapUsedMb} MB</span>
+              <span className="text-2xs text-muted">Heap {bench.heapUsedMb} MB</span>
             )}
           </div>
-          <div className="mt-0.5 truncate text-[10px] text-muted" title={bench.memNote}>
+          <div className="mt-0.5 truncate text-2xs text-muted" title={bench.memNote}>
             {bench.memNote}
           </div>
         </div>
 
         <div className="rounded-lg border border-border-variant/60 bg-background/70 px-2.5 py-1.5">
-          <div className="text-[10px] text-muted">加载与隔离策略</div>
-          <div className="mt-0.5 text-[11px] font-medium text-text">{bench.loadPolicy}</div>
+          <div className="text-2xs text-muted">加载与隔离策略</div>
+          <div className="mt-0.5 text-2xs font-medium text-text">{bench.loadPolicy}</div>
         </div>
       </div>
     </div>
@@ -771,9 +796,28 @@ export function ComponentLibraryModal({
     }
   };
 
+  const chatAppearance = useMemo(() => {
+    if (inspectingNative?.def.id !== "chat-embed") return null;
+    try {
+      return resolveChatAppearance(parseNativeProps(inspectingNative.propsText));
+    } catch {
+      return null;
+    }
+  }, [inspectingNative]);
+
+  const updateChatAppearance = (patch: Partial<ChatAppearance>) => {
+    if (!inspectingNative) return;
+    const next = { ...parseNativeProps(inspectingNative.propsText), ...patch };
+    setInspectingNative({ ...inspectingNative, propsText: JSON.stringify(next, null, 2) });
+    setEditorErr(null);
+  };
+
+  const nativeDefaults = (def: BuiltinNativeDef) =>
+    def.id === "chat-embed" ? { ...def.defaultProps, ...loadChatAppearance() } : def.defaultProps;
+
   const handleInsertItem = (item: UnifiedWarehouseItem) => {
     if (item.kind === "native" && item.nativeDef) {
-      onInsertBuiltinBlock?.(item.nativeDef.blockType, item.nativeDef.defaultProps);
+      onInsertBuiltinBlock?.(item.nativeDef.blockType, nativeDefaults(item.nativeDef));
       onClose();
       return;
     }
@@ -788,7 +832,7 @@ export function ComponentLibraryModal({
       setEditorErr(null);
       setInspectingNative({
         def: item.nativeDef,
-        propsText: JSON.stringify(item.nativeDef.defaultProps, null, 2),
+        propsText: JSON.stringify(nativeDefaults(item.nativeDef), null, 2),
       });
       return;
     }
@@ -865,11 +909,11 @@ export function ComponentLibraryModal({
       }
       headerRight={
         <span
-          className="hidden items-center gap-1 rounded-full border border-border-variant px-2 py-0.5 text-[10px] text-muted sm:inline-flex"
+          className="hidden items-center gap-1 rounded-full border border-border-variant px-2 py-0.5 text-2xs text-muted sm:inline-flex"
           title="监听本地组件仓库目录，AI 通过 MCP 写入后自动热更新"
         >
           <span
-            className={`h-1.5 w-1.5 rounded-full ${sseConnected ? "bg-emerald-500" : "bg-muted"}`}
+            className={`h-1.5 w-1.5 rounded-full ${sseConnected ? "bg-accent-green" : "bg-muted"}`}
           />
           <span>{sseConnected ? "热重载" : "本地"}</span>
         </span>
@@ -940,7 +984,7 @@ export function ComponentLibraryModal({
                   key={cat.id}
                   type="button"
                   onClick={() => setCategory(cat.id)}
-                  className={`h-6.5 cursor-pointer rounded-md px-2.5 text-[11px] transition-colors ${
+                  className={`h-6.5 cursor-pointer rounded-md px-2.5 text-2xs transition-colors ${
                     active
                       ? "bg-surface font-medium text-text"
                       : "text-muted hover:bg-surface/50 hover:text-text"
@@ -972,14 +1016,14 @@ export function ComponentLibraryModal({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <span className="truncate text-xs font-medium text-text">{item.name}</span>
-                        <code className="shrink-0 font-mono text-[10.5px] text-muted">
+                        <code className="shrink-0 font-mono text-2xs text-muted">
                           /{item.slashCommand}
                         </code>
-                        <span className="hidden shrink-0 rounded border border-border-variant/80 px-1.5 py-0.2 font-mono text-[9.5px] text-muted sm:inline">
+                        <span className="hidden shrink-0 rounded border border-border-variant/80 px-1.5 py-0.2 font-mono text-2xs text-muted sm:inline">
                           {item.badge}
                         </span>
                       </div>
-                      <p className="mt-0.5 truncate text-[11px] text-subtext">{item.description}</p>
+                      <p className="mt-0.5 truncate text-2xs text-subtext">{item.description}</p>
                     </div>
                   </div>
 
@@ -997,7 +1041,7 @@ export function ComponentLibraryModal({
                       type="button"
                       onClick={() => handleOpenSource(item)}
                       title="查看组件详细规格、性能策略与默认参数"
-                      className="inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-md border border-border-variant bg-background px-2 text-[11px] text-subtext hover:border-border hover:text-text"
+                      className="inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-md border border-border-variant bg-background px-2 text-2xs text-subtext hover:border-border hover:text-text"
                     >
                       <SlidersHorizontal size={11} />
                       <span>详情</span>
@@ -1005,7 +1049,7 @@ export function ComponentLibraryModal({
                     <button
                       type="button"
                       onClick={() => handleInsertItem(item)}
-                      className="inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-md bg-text px-2.5 text-[11px] font-medium text-background transition-opacity hover:opacity-90"
+                      className="inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-md bg-text px-2.5 text-2xs font-medium text-background transition-opacity hover:opacity-90"
                     >
                       <Plus size={11.5} />
                       <span>插入</span>
@@ -1040,18 +1084,18 @@ export function ComponentLibraryModal({
                         </span>
                         <div className="min-w-0">
                           <div className="truncate text-xs font-medium text-text">{item.name}</div>
-                          <div className="flex items-center gap-1.5 text-[10px] text-muted">
+                          <div className="flex items-center gap-1.5 text-2xs text-muted">
                             <code className="font-mono">/{item.slashCommand}</code>
                             <span>·</span>
                             <span className="truncate font-mono">{item.id}</span>
                           </div>
                         </div>
                       </div>
-                      <span className="shrink-0 rounded border border-border-variant/80 px-1.5 py-0.5 font-mono text-[9.5px] text-muted">
+                      <span className="shrink-0 rounded border border-border-variant/80 px-1.5 py-0.5 font-mono text-2xs text-muted">
                         {item.badge}
                       </span>
                     </div>
-                    <p className="mt-2 line-clamp-2 text-[11px] leading-relaxed text-subtext">
+                    <p className="mt-2 line-clamp-2 text-2xs leading-relaxed text-subtext">
                       {item.description}
                     </p>
                   </div>
@@ -1060,7 +1104,7 @@ export function ComponentLibraryModal({
                     <button
                       type="button"
                       onClick={() => handleInsertItem(item)}
-                      className="inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-md bg-text px-2.5 text-[11px] font-medium text-background transition-opacity hover:opacity-90"
+                      className="inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-md bg-text px-2.5 text-2xs font-medium text-background transition-opacity hover:opacity-90"
                     >
                       <Plus size={11.5} />
                       <span>插入到笔记</span>
@@ -1080,7 +1124,7 @@ export function ComponentLibraryModal({
                         type="button"
                         onClick={() => handleOpenSource(item)}
                         title="查看组件详细规格、性能策略与默认参数"
-                        className="inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-md border border-border-variant bg-background px-2 text-[11px] text-subtext hover:border-border hover:text-text"
+                        className="inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-md border border-border-variant bg-background px-2 text-2xs text-subtext hover:border-border hover:text-text"
                       >
                         <SlidersHorizontal size={11} />
                         <span>详情</span>
@@ -1111,7 +1155,7 @@ export function ComponentLibraryModal({
               <SlidersHorizontal size={14} className="text-subtext" />
               <span>
                 {inspectingNative.def.name} ·{" "}
-                <code className="font-mono text-[11px] text-muted">
+                <code className="font-mono text-2xs text-muted">
                   /{inspectingNative.def.slashCommand}
                 </code>
               </span>
@@ -1125,7 +1169,7 @@ export function ComponentLibraryModal({
                     `已复制「${inspectingNative.def.name}」组件链接`,
                   )
                 }
-                className="inline-flex cursor-pointer items-center gap-1 rounded border border-border-variant bg-background px-2 py-1 text-[11px] text-subtext hover:border-border hover:text-text"
+                className="inline-flex cursor-pointer items-center gap-1 rounded border border-border-variant bg-background px-2 py-1 text-2xs text-subtext hover:border-border hover:text-text"
               >
                 <Link2 size={11} />
                 复制链接
@@ -1142,7 +1186,7 @@ export function ComponentLibraryModal({
 
           {/* 1. Live Visual Preview */}
           <div className="rounded-xl border border-border-variant bg-surface/20 p-2.5">
-            <div className="mb-1.5 flex items-center gap-1 text-[10.5px] font-medium text-muted">
+            <div className="mb-1.5 flex items-center gap-1 text-2xs font-medium text-muted">
               <Eye size={11} />
               <span>实时组件预览</span>
             </div>
@@ -1151,6 +1195,59 @@ export function ComponentLibraryModal({
               propsText={inspectingNative.propsText}
             />
           </div>
+
+          {inspectingNative.def.id === "chat-embed" && (
+            <div className="flex flex-wrap items-end gap-3 rounded-lg border border-border p-3 text-xs">
+              <label className="flex flex-col gap-1 text-subtext">
+                {m.notes_chat_input_density()}
+                <select
+                  aria-label={m.notes_chat_input_density()}
+                  className="rounded-md border border-border bg-background px-2 py-1 text-text"
+                  value={chatAppearance?.composerDensity ?? "standard"}
+                  disabled={!chatAppearance}
+                  onChange={(event) => updateChatAppearance({
+                    composerDensity: resolveChatAppearance({ composerDensity: event.target.value }).composerDensity,
+                  })}
+                >
+                  <option value="standard">{m.notes_chat_density_standard()}</option>
+                  <option value="compact">{m.notes_chat_density_compact()}</option>
+                </select>
+              </label>
+              <label className="flex flex-col gap-1 text-subtext">
+                {m.settings_theme_heading()}
+                <select
+                  aria-label={m.settings_theme_heading()}
+                  className="rounded-md border border-border bg-background px-2 py-1 text-text"
+                  value={chatAppearance?.chatTheme ?? "inherit"}
+                  disabled={!chatAppearance}
+                  onChange={(event) => updateChatAppearance({
+                    chatTheme: resolveChatAppearance({ chatTheme: event.target.value }).chatTheme,
+                  })}
+                >
+                  <option value="inherit">{m.notes_chat_theme_inherit()}</option>
+                  <option value="paper">{m.settings_theme_light()}</option>
+                  <option value="warm">{m.notes_chat_theme_warm()}</option>
+                  <option value="dark">{m.settings_theme_dark()}</option>
+                </select>
+              </label>
+              <Button
+                size="small"
+                disabled={!chatAppearance}
+                onClick={() => {
+                  if (!chatAppearance) return;
+                  try {
+                    saveChatAppearance(chatAppearance);
+                    setEditorErr(null);
+                    showAlert(m.settings_saved(), "success");
+                  } catch (error) {
+                    showAlert(error instanceof Error ? error.message : String(error), "error");
+                  }
+                }}
+              >
+                {m.notes_chat_save_appearance()}
+              </Button>
+            </div>
+          )}
 
           {/* 2. Per-Component Real-Time Latency & Memory Bench */}
           {activeNativeBench && (
@@ -1164,34 +1261,34 @@ export function ComponentLibraryModal({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-5">
             <div className="flex flex-col gap-2.5 rounded-xl border border-border-variant bg-surface/20 p-3 sm:col-span-3">
               <div>
-                <div className="text-[10.5px] font-medium text-muted">架构实现</div>
+                <div className="text-2xs font-medium text-muted">架构实现</div>
                 <div className="mt-0.5 text-xs leading-relaxed text-text">
                   {inspectingNative.def.specs.architecture}
                 </div>
               </div>
               <div>
-                <div className="text-[10.5px] font-medium text-muted">性能与按需加载策略</div>
+                <div className="text-2xs font-medium text-muted">性能与按需加载策略</div>
                 <div className="mt-0.5 text-xs leading-relaxed text-subtext">
                   {inspectingNative.def.specs.perfStrategy}
                 </div>
               </div>
               <div>
-                <div className="text-[10.5px] font-medium text-muted">核心能力</div>
+                <div className="text-2xs font-medium text-muted">核心能力</div>
                 <div className="mt-1 flex flex-col gap-1">
                   {inspectingNative.def.specs.capabilities.map((cap, idx) => (
-                    <div key={idx} className="text-[11.5px] leading-relaxed text-text/90">
+                    <div key={idx} className="text-xs leading-relaxed text-text/90">
                       · {cap}
                     </div>
                   ))}
                 </div>
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-variant/60 pt-2 text-[10.5px] text-muted">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-variant/60 pt-2 text-2xs text-muted">
                 <span>{inspectingNative.def.specs.shortcuts}</span>
                 <code className="font-mono">{inspectingNative.def.sourceFile}</code>
               </div>
             </div>
 
-            <label className="flex flex-col gap-1 text-[11px] text-subtext sm:col-span-2">
+            <label className="flex flex-col gap-1 text-2xs text-subtext sm:col-span-2">
               <span>默认参数 JSON（实时联动上方预览）</span>
               <textarea
                 rows={10}
@@ -1200,12 +1297,12 @@ export function ComponentLibraryModal({
                 onChange={(e) =>
                   setInspectingNative({ ...inspectingNative, propsText: e.target.value })
                 }
-                className="w-full flex-1 resize-y rounded-xl border border-border-variant bg-background p-2.5 font-mono text-[11px] leading-relaxed text-text"
+                className="w-full flex-1 resize-y rounded-xl border border-border-variant bg-background p-2.5 font-mono text-2xs leading-relaxed text-text"
               />
             </label>
           </div>
 
-          {editorErr && <div className="text-xs text-red-500">{editorErr}</div>}
+          {editorErr && <div className="text-xs text-accent-red">{editorErr}</div>}
 
           <div className="flex items-center justify-end gap-2">
             <Button size="small" variant="ghost" onClick={() => setInspectingNative(null)}>
@@ -1215,12 +1312,11 @@ export function ComponentLibraryModal({
               type="button"
               onClick={() => {
                 try {
-                  const parsed = JSON.parse(inspectingNative.propsText || "{}");
-                  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-                    setEditorErr("默认数据必须是 JSON 对象 { ... }");
-                    return;
-                  }
-                  onInsertBuiltinBlock?.(inspectingNative.def.blockType, parsed);
+                  const parsed = parseNativeProps(inspectingNative.propsText);
+                  const blockProps = inspectingNative.def.id === "chat-embed"
+                    ? { ...parsed, ...resolveChatAppearance(parsed) }
+                    : parsed;
+                  onInsertBuiltinBlock?.(inspectingNative.def.blockType, blockProps);
                   onClose();
                 } catch (err) {
                   setEditorErr(
@@ -1255,7 +1351,7 @@ export function ComponentLibraryModal({
                       `已复制「${editing.name.trim() || editing.id.trim()}」组件链接`,
                     )
                   }
-                  className="inline-flex cursor-pointer items-center gap-1 rounded border border-border-variant bg-background px-2 py-1 text-[11px] text-subtext hover:border-border hover:text-text"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded border border-border-variant bg-background px-2 py-1 text-2xs text-subtext hover:border-border hover:text-text"
                 >
                   <Link2 size={11} />
                   复制链接
@@ -1272,7 +1368,7 @@ export function ComponentLibraryModal({
           </div>
 
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <label className="flex flex-col gap-1 text-[11px] text-subtext">
+            <label className="flex flex-col gap-1 text-2xs text-subtext">
               <span>组件 ID</span>
               <input
                 spellCheck={false}
@@ -1282,7 +1378,7 @@ export function ComponentLibraryModal({
                 className="h-7.5 rounded-md border border-border-variant bg-background px-2 font-mono text-xs text-text disabled:opacity-60"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[11px] text-subtext">
+            <label className="flex flex-col gap-1 text-2xs text-subtext">
               <span>名称</span>
               <input
                 spellCheck={false}
@@ -1291,7 +1387,7 @@ export function ComponentLibraryModal({
                 className="h-7.5 rounded-md border border-border-variant bg-background px-2 text-xs text-text"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[11px] text-subtext">
+            <label className="flex flex-col gap-1 text-2xs text-subtext">
               <span>斜杠指令 (/)</span>
               <input
                 spellCheck={false}
@@ -1300,7 +1396,7 @@ export function ComponentLibraryModal({
                 className="h-7.5 rounded-md border border-border-variant bg-background px-2 font-mono text-xs text-text"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[11px] text-subtext">
+            <label className="flex flex-col gap-1 text-2xs text-subtext">
               <span>简介</span>
               <input
                 spellCheck={false}
@@ -1313,7 +1409,7 @@ export function ComponentLibraryModal({
 
           {previewEntry && (
             <div className="rounded-xl border border-border-variant bg-surface/25 p-2.5">
-              <div className="mb-1.5 flex items-center gap-1 text-[10.5px] font-medium text-muted">
+              <div className="mb-1.5 flex items-center gap-1 text-2xs font-medium text-muted">
                 <Eye size={11} />
                 <span>实时沙盒预览</span>
               </div>
@@ -1334,29 +1430,29 @@ export function ComponentLibraryModal({
           )}
 
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-            <label className="flex flex-col gap-1 text-[11px] text-subtext">
+            <label className="flex flex-col gap-1 text-2xs text-subtext">
               <span>默认数据 (defaultProps JSON)</span>
               <textarea
                 rows={10}
                 spellCheck={false}
                 value={editing.defaultPropsText}
                 onChange={(e) => setEditing({ ...editing, defaultPropsText: e.target.value })}
-                className="w-full resize-y rounded-md border border-border-variant bg-background p-2 font-mono text-[11px] leading-relaxed text-text"
+                className="w-full resize-y rounded-md border border-border-variant bg-background p-2 font-mono text-2xs leading-relaxed text-text"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[11px] text-subtext sm:col-span-2">
+            <label className="flex flex-col gap-1 text-2xs text-subtext sm:col-span-2">
               <span>组件源码 (widget.html — 支持 HTML / CSS / JS 与 window.orxWidget)</span>
               <textarea
                 rows={10}
                 spellCheck={false}
                 value={editing.code}
                 onChange={(e) => setEditing({ ...editing, code: e.target.value })}
-                className="w-full resize-y rounded-md border border-border-variant bg-background p-2 font-mono text-[11px] leading-relaxed text-text"
+                className="w-full resize-y rounded-md border border-border-variant bg-background p-2 font-mono text-2xs leading-relaxed text-text"
               />
             </label>
           </div>
 
-          {editorErr && <div className="text-xs text-red-500">{editorErr}</div>}
+          {editorErr && <div className="text-xs text-accent-red">{editorErr}</div>}
 
           <div className="flex items-center justify-end gap-2">
             <Button size="small" variant="ghost" onClick={() => setEditing(null)}>
@@ -1383,7 +1479,7 @@ export function ComponentLibraryModal({
               <div className="text-xs font-medium text-text">
                 实时耗时与内存占用基准 · Notes Latency & Memory Bench
               </div>
-              <div className="mt-0.5 text-[11px] text-subtext">
+              <div className="mt-0.5 text-2xs text-subtext">
                 双维度实时观测：各核心模块操作耗时（ms）+ JS 堆内存 / 活跃 iframe / DOM / 缓存体积占用
               </div>
             </div>
@@ -1403,48 +1499,48 @@ export function ComponentLibraryModal({
               {/* Dimension 1: Live Memory Footprint Cards */}
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 <div className="rounded-xl border border-border-variant bg-surface/15 px-3 py-2">
-                  <div className="text-[10.5px] text-muted">JS 堆内存 (Heap)</div>
+                  <div className="text-2xs text-muted">JS 堆内存 (Heap)</div>
                   <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-text">
                     {benchReport.memory.jsHeapUsedMb !== null
                       ? `${benchReport.memory.jsHeapUsedMb} MB`
                       : "受浏览器隐私保护"}
                   </div>
-                  <div className="text-[10px] text-muted">
+                  <div className="text-2xs text-muted">
                     {benchReport.memory.jsHeapTotalMb !== null
                       ? `已分配 ${benchReport.memory.jsHeapTotalMb} MB`
                       : "仅 Chromium 暴露"}
                   </div>
                 </div>
                 <div className="rounded-xl border border-border-variant bg-surface/15 px-3 py-2">
-                  <div className="text-[10.5px] text-muted">活跃沙箱 iframe</div>
+                  <div className="text-2xs text-muted">活跃沙箱 iframe</div>
                   <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-text">
                     {benchReport.memory.activeIframes} 个
                   </div>
-                  <div className="text-[10px] text-muted">
+                  <div className="text-2xs text-muted">
                     估算渲染进程 ~{benchReport.memory.activeIframes * 5} MB
                   </div>
                 </div>
                 <div className="rounded-xl border border-border-variant bg-surface/15 px-3 py-2">
-                  <div className="text-[10.5px] text-muted">笔记 DOM 节点</div>
+                  <div className="text-2xs text-muted">笔记 DOM 节点</div>
                   <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-text">
                     {benchReport.memory.notesDomNodes.toLocaleString()}
                   </div>
-                  <div className="text-[10px] text-muted">
+                  <div className="text-2xs text-muted">
                     组件库驻留 {benchReport.memory.widgetsCodeKb} KB
                   </div>
                 </div>
                 <div className="rounded-xl border border-border-variant bg-surface/15 px-3 py-2">
-                  <div className="text-[10.5px] text-muted">本地缓存体积</div>
+                  <div className="text-2xs text-muted">本地缓存体积</div>
                   <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-text">
                     {benchReport.memory.localStorageKb} KB
                   </div>
-                  <div className="text-[10px] text-muted">localStorage (notes*)</div>
+                  <div className="text-2xs text-muted">localStorage (notes*)</div>
                 </div>
               </div>
 
               {/* Dimension 2: Latency + Working-Set Memory per Benchmark */}
               <div className="divide-y divide-border-variant/60 rounded-xl border border-border-variant bg-surface/15">
-                <div className="flex items-center justify-between px-3.5 py-1.5 text-[10.5px] font-medium text-muted">
+                <div className="flex items-center justify-between px-3.5 py-1.5 text-2xs font-medium text-muted">
                   <span>测速项</span>
                   <div className="flex items-center gap-3 font-mono">
                     <span className="w-20 text-end">耗时</span>
@@ -1459,18 +1555,18 @@ export function ComponentLibraryModal({
                   >
                     <div className="min-w-0 flex-1">
                       <div className="font-medium text-text">{row.label}</div>
-                      <div className="text-[11px] text-muted">{row.detail}</div>
+                      <div className="text-2xs text-muted">{row.detail}</div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-3 font-mono text-[11px] tabular-nums">
+                    <div className="flex shrink-0 items-center gap-3 font-mono text-2xs tabular-nums">
                       <span className="w-20 text-end text-text">{row.avgMs.toFixed(4)} ms</span>
                       <span className="w-20 text-end text-subtext">{row.memKb.toFixed(1)} KB</span>
                       <span
-                        className={`w-12 rounded py-0.5 text-center text-[10px] ${
+                        className={`w-12 rounded py-0.5 text-center text-2xs ${
                           row.grade === "fast"
-                            ? "bg-emerald-500/10 text-emerald-500"
+                            ? "bg-accent-green-subtle text-accent-green"
                             : row.grade === "smooth"
-                              ? "bg-sky-500/10 text-sky-500"
-                              : "bg-amber-500/10 text-amber-500"
+                              ? "bg-accent-blue-subtle text-accent-blue"
+                              : "bg-accent-amber-subtle text-accent-amber"
                         }`}
                       >
                         {row.grade === "fast" ? "极快" : row.grade === "smooth" ? "流畅" : "需关注"}
@@ -1482,20 +1578,20 @@ export function ComponentLibraryModal({
 
               {/* Bounded Memory Caches Audit */}
               <div className="rounded-xl border border-border-variant bg-surface/15 p-3">
-                <div className="mb-2 text-[11px] font-medium text-subtext">
+                <div className="mb-2 text-2xs font-medium text-subtext">
                   内存上限与防泄漏保护策略
                 </div>
                 <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                   {benchReport.memory.cacheCaps.map((cap) => (
                     <div
                       key={cap.name}
-                      className="flex items-center justify-between gap-2 rounded-lg border border-border-variant/60 bg-background/60 px-2.5 py-1.5 text-[11px]"
+                      className="flex items-center justify-between gap-2 rounded-lg border border-border-variant/60 bg-background/60 px-2.5 py-1.5 text-2xs"
                     >
                       <div className="min-w-0">
                         <div className="truncate font-medium text-text">{cap.name}</div>
-                        <div className="truncate text-[10px] text-muted">{cap.policy}</div>
+                        <div className="truncate text-2xs text-muted">{cap.policy}</div>
                       </div>
-                      <span className="shrink-0 rounded border border-border-variant px-1.5 py-0.5 font-mono text-[10px] text-subtext">
+                      <span className="shrink-0 rounded border border-border-variant px-1.5 py-0.5 font-mono text-2xs text-subtext">
                         {cap.cap}
                       </span>
                     </div>
@@ -1506,22 +1602,22 @@ export function ComponentLibraryModal({
           )}
 
           <div className="rounded-xl border border-border-variant bg-surface/15 p-3">
-            <div className="mb-2 text-[11px] font-medium text-subtext">
+            <div className="mb-2 text-2xs font-medium text-subtext">
               重型组件按需拆包与隔离清单（首屏零阻塞）
             </div>
             <div className="flex flex-col gap-1.5">
               {NOTES_LAZY_AUDIT.map((item) => (
                 <div
                   key={item.name}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-variant/60 bg-background/60 px-2.5 py-1.5 text-[11px]"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-variant/60 bg-background/60 px-2.5 py-1.5 text-2xs"
                 >
                   <div className="min-w-0 flex-1">
                     <span className="font-mono font-medium text-text">{item.name}</span>
                     <span className="mx-1.5 text-muted">→</span>
                     <code className="font-mono text-subtext">{item.chunkTarget}</code>
-                    <div className="mt-0.5 text-[10.5px] text-muted">{item.detail}</div>
+                    <div className="mt-0.5 text-2xs text-muted">{item.detail}</div>
                   </div>
-                  <span className="shrink-0 rounded border border-border-variant px-1.5 py-0.5 text-[10px] text-subtext">
+                  <span className="shrink-0 rounded border border-border-variant px-1.5 py-0.5 text-2xs text-subtext">
                     {item.strategy}
                   </span>
                 </div>
@@ -1543,7 +1639,7 @@ export function ComponentLibraryModal({
               接入下方本地 stdio MCP Server 后，AI 可直接读写本机组件仓库并实时热更新至斜杠菜单（
               <code className="font-mono text-text">/</code>）。
             </p>
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-muted">
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-2xs text-muted">
               <span>本地仓库目录：</span>
               <code className="rounded bg-background px-1.5 py-0.5 font-mono text-text">
                 {componentsDir}
@@ -1560,13 +1656,13 @@ export function ComponentLibraryModal({
               <button
                 type="button"
                 onClick={() => void handleCopy("mcp-config", mcpConfigJson)}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-text hover:bg-surface"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-2xs font-medium text-text hover:bg-surface"
               >
                 {copiedKey === "mcp-config" ? <Check size={12} /> : <Copy size={12} />}
                 <span>{copiedKey === "mcp-config" ? "已复制" : "复制"}</span>
               </button>
             </div>
-            <pre className="overflow-x-auto rounded-lg border border-border-variant bg-background p-2.5 font-mono text-[11px] leading-relaxed text-text">
+            <pre className="overflow-x-auto rounded-lg border border-border-variant bg-background p-2.5 font-mono text-2xs leading-relaxed text-text">
               {mcpConfigJson}
             </pre>
           </div>
@@ -1577,7 +1673,7 @@ export function ComponentLibraryModal({
               <button
                 type="button"
                 onClick={() => void handleCopy("prompt", exampleAiPrompt)}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] text-subtext hover:text-text"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-2xs text-subtext hover:text-text"
               >
                 {copiedKey === "prompt" ? <Check size={12} /> : <Copy size={12} />}
                 <span>{copiedKey === "prompt" ? "已复制" : "复制"}</span>
@@ -1596,8 +1692,8 @@ export function ComponentLibraryModal({
                   key={t.name}
                   className="flex flex-col rounded-lg border border-border-variant/70 bg-background/70 px-2.5 py-1.5"
                 >
-                  <code className="font-mono text-[11px] font-medium text-text">{t.name}</code>
-                  <span className="text-[10px] text-subtext">{t.desc}</span>
+                  <code className="font-mono text-2xs font-medium text-text">{t.name}</code>
+                  <span className="text-2xs text-subtext">{t.desc}</span>
                 </div>
               ))}
             </div>

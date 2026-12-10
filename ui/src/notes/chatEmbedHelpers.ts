@@ -163,3 +163,130 @@ export function buildSideChatTree<T extends SideChatSessionLike>(
 
   return { roots: buildLevel(rootSessionId, 0), totalCount };
 }
+
+export const CHAT_PANE_LIMITS = {
+  minMainPx: 220,
+  minMapPx: 200,
+  minSidePx: 180,
+  dividerPx: 5,
+} as const;
+
+export const DEFAULT_CHAT_PANE_LAYOUT = { main: 0.45, map: 0.3 } as const;
+
+/** Stored percentages: 0 means "use the default", corrupt values snap back to it. */
+export function normalizeChatPaneLayout(mainPct: unknown, mapPct: unknown): { main: number; map: number } {
+  const main = Number(mainPct);
+  const map = Number(mapPct);
+  if (!Number.isFinite(main) || !Number.isFinite(map) || main <= 0 || map <= 0) {
+    return { ...DEFAULT_CHAT_PANE_LAYOUT };
+  }
+  return {
+    main: Math.min(0.7, Math.max(0.1, main)),
+    map: Math.min(0.7, Math.max(0.1, map)),
+  };
+}
+
+/**
+ * Resolve the main / branch-map / branch-conversation widths for the chat embed.
+ * The side conversation (when present) takes the remainder; the branch map takes
+ * the remainder when no side conversation is selected.
+ */
+export function resolveChatPaneWidths(
+  layout: { main: number; map: number },
+  gridWidth: number,
+  hasMap: boolean,
+  hasSide: boolean,
+): { mainPx: number; mapPx: number; sidePx: number; handlesPx: number } {
+  const total = Math.max(0, gridWidth);
+  const { dividerPx, minMainPx, minMapPx, minSidePx } = CHAT_PANE_LIMITS;
+  const handlesPx = dividerPx * ((hasMap ? 1 : 0) + (hasSide ? 1 : 0));
+  const available = Math.max(0, total - handlesPx);
+  if (!hasMap) return { mainPx: available, mapPx: 0, sidePx: 0, handlesPx };
+
+  const minimum = minMainPx + minMapPx + (hasSide ? minSidePx : 0);
+  if (available < minimum) {
+    const scale = minimum > 0 ? available / minimum : 0;
+    const mainPx = Math.floor(minMainPx * scale);
+    const mapPx = Math.floor(minMapPx * scale);
+    return {
+      mainPx,
+      mapPx,
+      sidePx: hasSide ? available - mainPx - mapPx : 0,
+      handlesPx,
+    };
+  }
+
+  const mainPx = Math.min(
+    Math.max(Math.round(layout.main * total), minMainPx),
+    available - minMapPx - (hasSide ? minSidePx : 0),
+  );
+  const mapPx = hasSide
+    ? Math.min(
+        Math.max(Math.round(layout.map * total), minMapPx),
+        available - mainPx - minSidePx,
+      )
+    : Math.max(0, available - mainPx);
+  return {
+    mainPx,
+    mapPx,
+    sidePx: hasSide ? available - mainPx - mapPx : 0,
+    handlesPx,
+  };
+}
+
+export interface ChatAssistantOutput {
+  id: string;
+  text: string;
+  createdAt: number;
+}
+
+export const CHAT_ASSISTANT_OUTPUT_LIMIT = 20;
+
+/** Parse the per-chat saved-output list, dropping corrupt or empty entries. */
+export function parseChatAssistantOutputs(raw: unknown): ChatAssistantOutput[] {
+  let parsed: unknown = raw;
+  if (typeof raw === "string") {
+    if (!raw.trim()) return [];
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(parsed)) return [];
+  const items: ChatAssistantOutput[] = [];
+  for (const entry of parsed) {
+    if (!entry || typeof entry !== "object") continue;
+    const record = entry as Record<string, unknown>;
+    const text = typeof record.text === "string" ? record.text.trim() : "";
+    if (!text) continue;
+    const createdAt = Number(record.createdAt);
+    items.push({
+      id: typeof record.id === "string" && record.id ? record.id : `out-${items.length}`,
+      text,
+      createdAt: Number.isFinite(createdAt) ? createdAt : 0,
+    });
+    if (items.length >= CHAT_ASSISTANT_OUTPUT_LIMIT) break;
+  }
+  return items;
+}
+
+export function serializeChatAssistantOutputs(items: readonly ChatAssistantOutput[]): string {
+  return JSON.stringify(items.slice(0, CHAT_ASSISTANT_OUTPUT_LIMIT));
+}
+
+/** Prepend a saved reply, ignoring an identical newest entry and capping the list. */
+export function appendChatAssistantOutput(
+  raw: unknown,
+  text: string,
+  now = Date.now(),
+): string {
+  const existing = parseChatAssistantOutputs(raw);
+  const clean = text.trim();
+  if (!clean || existing[0]?.text === clean) return serializeChatAssistantOutputs(existing);
+  const id = `out-${now.toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  return serializeChatAssistantOutputs([
+    { id, text: clean, createdAt: now },
+    ...existing,
+  ]);
+}

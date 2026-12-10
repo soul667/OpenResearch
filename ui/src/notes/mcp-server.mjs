@@ -459,6 +459,7 @@ const TOOLS = [
           blockId: { type: "string", description: "Target widget block id (from get_note)" },
           componentId: { type: "string", description: "Optional new componentId to bind" },
           propsPatch: { type: "object", description: "Shallow object merged into existing widget props" },
+          expectedPropsJson: { type: "string", description: "Optional current propsJson for a conditional update" },
           replaceProps: { type: "object", description: "Full replacement props object (if provided)" },
           caption: { type: "string", description: "Optional centered LaTeX figure caption for the widget" },
         },
@@ -1512,10 +1513,16 @@ function runTool(name, args = {}) {
       const state = readNotesState();
       const target = findTargetNote(state.notes, args.noteId);
       if (!target) throw new Error(args.noteId ? `Note not found: ${args.noteId}` : "No notes exist yet.");
+      if (typeof args.expectedPropsJson === "string" && (target.locked || target.deletedAt)) {
+        throw new Error("Note is locked or in the trash.");
+      }
       let updatedBlock = null;
       const patchWalk = (blocks) =>
         (blocks || []).map((b) => {
           if (b?.id === args.blockId && b?.type === "widget") {
+            if (typeof args.expectedPropsJson === "string" && b.props?.propsJson !== args.expectedPropsJson) {
+              throw new Error("WIDGET_PROPS_CHANGED");
+            }
             let curProps = {};
             try {
               curProps = JSON.parse(b.props?.propsJson || "{}");

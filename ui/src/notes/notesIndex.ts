@@ -105,6 +105,26 @@ export function parseWikiLinkSpec(rawInner: string): ParsedWikiLink {
   return { target, anchor, display };
 }
 
+type NoteDestination = Pick<KnowledgeNote, "id" | "title" | "folderId">;
+
+function noteLinkIdCandidate(trimmed: string): string {
+  return trimmed.startsWith(INTERNAL_NOTE_URL_PREFIX)
+    ? trimmed.slice(INTERNAL_NOTE_URL_PREFIX.length).trim()
+    : trimmed;
+}
+
+function preferExactTitleMatch<T extends NoteDestination>(matches: readonly T[], sourceFolderId: string | null): T | null {
+  let best: T | null = null;
+  for (const match of matches) {
+    const sameFolder = match.folderId === sourceFolderId;
+    const bestSameFolder = best?.folderId === sourceFolderId;
+    if (!best || (sameFolder === bestSameFolder ? match.id.localeCompare(best.id) < 0 : sameFolder)) {
+      best = match;
+    }
+  }
+  return best;
+}
+
 /**
  * Obsidian-inspired link destination resolver adapted to `KnowledgeNote`:
  * 1. Exact `noteId` match (with `orx-note://` stripped)
@@ -119,25 +139,25 @@ export function resolveNoteLink(
   const trimmed = rawTarget.trim();
   if (!trimmed) return null;
 
-  const idCandidate = trimmed.startsWith(INTERNAL_NOTE_URL_PREFIX)
-    ? trimmed.slice(INTERNAL_NOTE_URL_PREFIX.length).trim()
-    : trimmed;
+  const idCandidate = noteLinkIdCandidate(trimmed);
 
   const byId = notes.find((n) => n.id === idCandidate);
   if (byId) return byId;
 
   const targetLower = trimmed.toLowerCase();
-  const exactMatches = notes.filter((n) => (n.title || "").trim().toLowerCase() === targetLower);
-  if (exactMatches.length > 0) {
-    exactMatches.sort((a, b) => {
-      const aSame = a.folderId === sourceFolderId ? 0 : 1;
-      const bSame = b.folderId === sourceFolderId ? 0 : 1;
-      if (aSame !== bSame) return aSame - bSame;
-      return a.id.localeCompare(b.id);
-    });
-    return exactMatches[0];
-  }
+  const exactMatch = preferExactTitleMatch(
+    notes.filter((n) => (n.title || "").trim().toLowerCase() === targetLower),
+    sourceFolderId,
+  );
+  if (exactMatch) return exactMatch;
+  return resolvePartialTitle(targetLower, notes, sourceFolderId);
+}
 
+function resolvePartialTitle<T extends NoteDestination>(
+  targetLower: string,
+  notes: readonly T[],
+  sourceFolderId: string | null,
+): T | null {
   const suffixMatches = notes.filter((n) => {
     const t = (n.title || "").trim().toLowerCase();
     return t.length > 0 && (t.startsWith(targetLower) || t.endsWith(targetLower));
@@ -322,6 +342,28 @@ export function buildNotesIndex(
   }));
   const noteById = new Map(noteStubs.map((n) => [n.id, n]));
 
+  // Reuse exact lookups across the graph, and rebuild them from current titles and folders.
+  const firstNoteById = new Map<string, (typeof noteStubs)[number]>();
+  const notesByTitle = new Map<string, typeof noteStubs>();
+  const resolveRawLink = (raw: string, sourceFolderId: string | null) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (notesByTitle.size === 0) {
+      for (const note of noteStubs) {
+        if (!firstNoteById.has(note.id)) firstNoteById.set(note.id, note);
+        const title = note.title.trim().toLowerCase();
+        const matches = notesByTitle.get(title);
+        if (matches) matches.push(note);
+        else notesByTitle.set(title, [note]);
+      }
+    }
+    const byId = firstNoteById.get(noteLinkIdCandidate(trimmed));
+    if (byId) return byId;
+    const title = trimmed.toLowerCase();
+    const matches = notesByTitle.get(title);
+    return matches ? preferExactTitleMatch(matches, sourceFolderId) : resolvePartialTitle(title, noteStubs, sourceFolderId);
+  };
+
   const resolved: Record<string, Record<string, number>> = {};
   const unresolved: Record<string, Record<string, number>> = {};
   const outgoing: Record<string, NoteLinkRef[]> = {};
@@ -330,28 +372,29 @@ export function buildNotesIndex(
 
   for (const note of notes) {
     const entry = entries[note.id];
+    if (entry.rawLinks.length === 0) {
+      outgoing[note.id] = [];
+      continue;
+    }
     const resMap: Record<string, number> = {};
     const unresMap: Record<string, number> = {};
     const outRefs: NoteLinkRef[] = [];
 
     // Map blockId -> live title rewrites for renamed noteLink targets in this note
     const liveBlockContexts = new Map<string, string>();
-    for (const rl of entry.rawLinks) {
-      const target =
-        (rl.noteId ? noteById.get(rl.noteId) ?? null : null) ??
-        resolveNoteLink(rl.raw, noteStubs, entry.folderId);
+    const targets = entry.rawLinks.map((rl) => {
+      const target = (rl.noteId ? noteById.get(rl.noteId) : null) ?? resolveRawLink(rl.raw, entry.folderId);
       if (target && rl.raw && target.title && rl.raw !== target.title && (!rl.display || rl.display === rl.raw)) {
         const cur = liveBlockContexts.get(rl.sourceBlockId) ?? rl.context;
         if (cur.includes(rl.raw)) {
           liveBlockContexts.set(rl.sourceBlockId, cur.split(rl.raw).join(target.title));
         }
       }
-    }
+      return target;
+    });
 
-    for (const rl of entry.rawLinks) {
-      const target =
-        (rl.noteId ? noteById.get(rl.noteId) ?? null : null) ??
-        resolveNoteLink(rl.raw, noteStubs, entry.folderId);
+    for (const [index, rl] of entry.rawLinks.entries()) {
+      const target = targets[index];
 
       const ref: NoteLinkRef = {
         sourceNoteId: note.id,

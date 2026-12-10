@@ -16,7 +16,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Plugin } from "vite";
+import type { Plugin, ViteDevServer } from "vite";
 import type { NoteHistoryLog } from "./noteHistoryLog.mjs";
 import {
   computeNoteContentFingerprint,
@@ -654,10 +654,8 @@ export function notesDevBridge(): Plugin {
     }
   };
 
-  return {
-    name: "notes-dev-bridge",
-    apply: "serve",
-    configureServer(server) {
+  const bridge = {
+    configureServer(server: Pick<ViteDevServer, "config" | "middlewares" | "httpServer">) {
       ensureStarterComponents(componentsDir);
       const semanticHost = createMediaSemanticHost(baseDir, stateFile);
       server.middlewares.use("/__notes/media-semantic", (req, res) => semanticHost.handle(req, res, readBody));
@@ -1923,5 +1921,12 @@ export function notesDevBridge(): Plugin {
         res.end(JSON.stringify({ error: "Method not allowed" }));
       });
     },
+  };
+  return {
+    name: "notes-dev-bridge",
+    apply: "serve",
+    ...bridge,
+    // An explicitly isolated preview can serve its own notes alongside the built UI.
+    configurePreviewServer: process.env.ORX_NOTES_STATE_DIR ? bridge.configureServer : undefined,
   };
 }

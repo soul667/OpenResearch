@@ -14,6 +14,8 @@ import {
 } from "@xyflow/react";
 import { useQuery } from "@tanstack/react-query";
 import {
+  ChevronDown,
+  ChevronRight,
   CornerDownLeft,
   ExternalLink,
   GitBranch,
@@ -40,10 +42,14 @@ interface MindNodeData extends Record<string, unknown> {
   isRoot: boolean;
   busy: boolean;
   childCount: number;
+  /** Every descendant below this node, shown as +N while the subtree is folded. */
+  descendantCount: number;
+  collapsed: boolean;
   expanded: boolean;
   selected: boolean;
   editable: boolean;
   onToggleExpand: (id: string) => void;
+  onToggleCollapse: (id: string) => void;
   onOpenTranscript: (id: string) => void;
   onForkChild: (parentId: string, question?: string) => void;
   onOpenExternal: (id: string) => void;
@@ -124,9 +130,20 @@ const MindMapBranchCard = memo(function MindMapBranchCard({ data }: NodeProps<Mi
         </button>
 
         {data.childCount > 0 && (
-          <span className="shrink-0 rounded bg-surface px-1 py-0.2 font-mono text-[9.5px] text-muted">
-            {data.childCount}
-          </span>
+          <button
+            type="button"
+            data-branch-fold={data.sessionId}
+            aria-expanded={!data.collapsed}
+            title={data.collapsed ? `展开 ${data.descendantCount} 个下级分支` : "折叠下级分支（只隐藏子级，不删除）"}
+            onClick={(event) => {
+              event.stopPropagation();
+              data.onToggleCollapse(data.sessionId);
+            }}
+            className="nodrag flex h-5 shrink-0 cursor-pointer items-center gap-0.5 rounded px-1 font-mono text-[9.5px] text-muted hover:bg-panel hover:text-text"
+          >
+            {data.collapsed ? <ChevronRight size={10} /> : <ChevronDown size={10} />}
+            <span>{data.collapsed ? `+${data.descendantCount}` : data.childCount}</span>
+          </button>
         )}
 
         <div className="nodrag flex shrink-0 items-center gap-0.5">
@@ -253,6 +270,10 @@ const MindMapBranchCard = memo(function MindMapBranchCard({ data }: NodeProps<Mi
 
 const NODE_TYPES = { mindNode: MindMapBranchCard };
 
+function countDescendants(node: SideChatTreeNode<ChatSession>): number {
+  return node.children.reduce((total, child) => total + 1 + countDescendants(child), 0);
+}
+
 /**
  * Interactive 2D Mind-Map Canvas (`@xyflow/react`) for Multi-Level Side-Chat Branching:
  * - Hierarchical left-to-right layout (`Root -> Branch -> Sub-branch`) with smooth Bezier curves
@@ -289,6 +310,8 @@ export const NotesChatMindMap = memo(function NotesChatMindMap({
   onOpenSession: (sessionId: string) => void;
 }) {
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
+  /** Folded forks: only their descendants disappear; the node and its transcript stay intact. */
+  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
   const [graphStyle, setGraphStyle] = useState<BranchGraphStyle>(() => {
     try {
       const saved = localStorage.getItem(BRANCH_STYLE_STORAGE_KEY);
@@ -300,6 +323,8 @@ export const NotesChatMindMap = memo(function NotesChatMindMap({
     }
     return "outline";
   });
+  const collapseKey = useMemo(() => [...collapsedIds].sort().join("|"), [collapsedIds]);
+  const rootCollapsed = collapsedIds.has(rootSessionId);
   const manualPositionsRef = useRef<Record<string, { x: number; y: number }>>({});
   const [rfNodes, setRfNodes] = useState<MindFlowNode[]>([]);
   const [rfInstance, setRfInstance] = useState<ReactFlowInstance<MindFlowNode, Edge> | null>(null);
@@ -324,6 +349,15 @@ export const NotesChatMindMap = memo(function NotesChatMindMap({
 
   const toggleExpand = useCallback((id: string) => {
     setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const toggleCollapse = useCallback((id: string) => {
+    setCollapsedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
@@ -358,16 +392,20 @@ export const NotesChatMindMap = memo(function NotesChatMindMap({
       isRoot: boolean,
       busy: boolean,
       childCount: number,
+      descendantCount: number,
     ): MindNodeData => ({
       sessionId: sid,
       title,
       isRoot,
       busy,
       childCount,
+      descendantCount,
+      collapsed: collapsedIds.has(sid),
       expanded: expandedIds.has(sid),
       selected: !isRoot && selectedSideId === sid,
       editable,
       onToggleExpand: toggleExpand,
+      onToggleCollapse: toggleCollapse,
       onOpenTranscript: handleOpenTranscript,
       onForkChild: handleFork,
       onOpenExternal: onOpenSession,
@@ -380,14 +418,17 @@ export const NotesChatMindMap = memo(function NotesChatMindMap({
     const placeSubtree = (node: SideChatTreeNode<ChatSession>, depth: number): number => {
       const sid = node.session.id;
       const isExp = expandedIds.has(sid);
+      const isCollapsed = collapsedIds.has(sid);
       const slotH = isExp ? 176 : 58;
+      // A folded fork keeps its own card and drops only the descendants below it.
+      const visibleChildren = isCollapsed ? [] : node.children;
       let centerY: number;
 
-      if (node.children.length === 0) {
+      if (visibleChildren.length === 0) {
         centerY = leafCursorY + slotH / 2;
         leafCursorY += slotH;
       } else {
-        const childCenters = node.children.map((c) => placeSubtree(c, depth + 1));
+        const childCenters = visibleChildren.map((c) => placeSubtree(c, depth + 1));
         centerY = (childCenters[0] + childCenters[childCenters.length - 1]) / 2;
         leafCursorY = Math.max(leafCursorY, centerY + slotH / 2);
       }
@@ -405,10 +446,11 @@ export const NotesChatMindMap = memo(function NotesChatMindMap({
           false,
           Boolean(node.session.busy),
           node.children.length,
+          countDescendants(node),
         ),
       });
 
-      for (const child of node.children) {
+      for (const child of visibleChildren) {
         outEdges.push({
           id: `e-${sid}-${child.session.id}`,
           source: sid,
@@ -420,7 +462,7 @@ export const NotesChatMindMap = memo(function NotesChatMindMap({
       return centerY;
     };
 
-    const rootChildCenters = treeRoots.map((r) => placeSubtree(r, 1));
+    const rootChildCenters = rootCollapsed ? [] : treeRoots.map((r) => placeSubtree(r, 1));
     const rootCenterY =
       rootChildCenters.length > 0
         ? (rootChildCenters[0] + rootChildCenters[rootChildCenters.length - 1]) / 2
@@ -431,21 +473,31 @@ export const NotesChatMindMap = memo(function NotesChatMindMap({
       id: rootSessionId,
       type: "mindNode",
       position: rootPos,
-      data: makeData(rootSessionId, rootTitle || "主对话", true, rootBusy, treeRoots.length),
+      data: makeData(
+        rootSessionId,
+        rootTitle || "主对话",
+        true,
+        rootBusy,
+        treeRoots.length,
+        treeRoots.reduce((total, root) => total + 1 + countDescendants(root), 0),
+      ),
     });
 
-    for (const r of treeRoots) {
-      outEdges.push({
-        id: `e-${rootSessionId}-${r.session.id}`,
-        source: rootSessionId,
-        target: r.session.id,
-        type: "default",
-        style: { stroke: "var(--border-strong, var(--border))", strokeWidth: 1.4 },
-      });
+    if (!rootCollapsed) {
+      for (const r of treeRoots) {
+        outEdges.push({
+          id: `e-${rootSessionId}-${r.session.id}`,
+          source: rootSessionId,
+          target: r.session.id,
+          type: "default",
+          style: { stroke: "var(--border-strong, var(--border))", strokeWidth: 1.4 },
+        });
+      }
     }
 
     return { nodes: outNodes, edges: outEdges };
   }, [
+    collapsedIds,
     editable,
     expandedIds,
     graphStyle,
@@ -456,6 +508,7 @@ export const NotesChatMindMap = memo(function NotesChatMindMap({
     rootSessionId,
     rootTitle,
     selectedSideId,
+    toggleCollapse,
     toggleExpand,
     treeRoots,
   ]);
@@ -471,7 +524,7 @@ export const NotesChatMindMap = memo(function NotesChatMindMap({
       void rfInstance.fitView({ padding: 0.18, maxZoom: 1.05, duration: 180 });
     }, 60);
     return () => window.clearTimeout(t);
-  }, [rfInstance, totalCount]);
+  }, [collapseKey, rfInstance, totalCount]);
 
   // Update only dragged node coordinates at 60fps without re-running recursive tree layout!
   const handleNodesChange = useCallback((changes: NodeChange<MindFlowNode>[]) => {
@@ -568,8 +621,21 @@ export const NotesChatMindMap = memo(function NotesChatMindMap({
       {graphStyle === "outline" ? (
         <div className="flex h-full flex-col gap-0.5 overflow-y-auto px-3 pb-3 pt-9 text-xs">
           <div className="group/root mb-1 flex min-w-0 items-center gap-1.5 px-1 text-[10.5px] text-muted">
+            {totalCount > 0 ? (
+              <button
+                type="button"
+                data-branch-fold={rootSessionId}
+                aria-expanded={!rootCollapsed}
+                title={rootCollapsed ? `展开 ${totalCount} 个下级分支` : "折叠全部下级分支（只隐藏，不删除）"}
+                onClick={() => toggleCollapse(rootSessionId)}
+                className="flex h-4.5 w-4.5 shrink-0 cursor-pointer items-center justify-center rounded text-muted hover:bg-surface hover:text-text"
+              >
+                {rootCollapsed ? <ChevronRight size={10.5} /> : <ChevronDown size={10.5} />}
+              </button>
+            ) : <span className="h-4.5 w-4.5 shrink-0" />}
             <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${rootBusy ? "animate-pulse bg-accent-green" : "bg-border-strong"}`} />
             <span className="shrink-0 font-medium text-subtext">主对话</span>
+            {rootCollapsed && <span className="shrink-0 font-mono text-muted">+{totalCount}</span>}
             <span aria-hidden className="min-w-2 flex-1 border-t border-border-variant/50" />
             {editable && (
               <button
@@ -597,6 +663,8 @@ export const NotesChatMindMap = memo(function NotesChatMindMap({
                 const sid = item.session.id;
                 const isSelected = selectedSideId === sid;
                 const isLast = idx === items.length - 1;
+                const isCollapsed = collapsedIds.has(sid);
+                const descendants = countDescendants(item);
                 return (
                   <div key={sid} className="flex flex-col">
                     <div
@@ -607,6 +675,18 @@ export const NotesChatMindMap = memo(function NotesChatMindMap({
                           : "text-subtext hover:bg-surface/80 hover:text-text"
                       }`}
                     >
+                      {item.children.length > 0 ? (
+                        <button
+                          type="button"
+                          data-branch-fold={sid}
+                          aria-expanded={!isCollapsed}
+                          title={isCollapsed ? `展开 ${descendants} 个下级分支` : "折叠下级分支（只隐藏，不删除）"}
+                          onClick={() => toggleCollapse(sid)}
+                          className="flex h-4.5 w-4.5 shrink-0 cursor-pointer items-center justify-center rounded text-muted hover:bg-surface hover:text-text"
+                        >
+                          {isCollapsed ? <ChevronRight size={10} /> : <ChevronDown size={10} />}
+                        </button>
+                      ) : <span className="h-4.5 w-4.5 shrink-0" />}
                       <span className="font-mono text-[10px] text-muted select-none">
                         {isLast ? "└─" : "├─"}
                       </span>
@@ -622,6 +702,9 @@ export const NotesChatMindMap = memo(function NotesChatMindMap({
                       >
                         {item.session.title?.trim() || `分支 ${sid.slice(0, 6)}`}
                       </button>
+                      {isCollapsed && (
+                        <span className="shrink-0 rounded bg-surface px-1 py-0.2 font-mono text-[9.5px] text-muted">+{descendants}</span>
+                      )}
                       <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/orow:opacity-100">
                         {editable && (
                           <button
@@ -643,12 +726,16 @@ export const NotesChatMindMap = memo(function NotesChatMindMap({
                         </button>
                       </div>
                     </div>
-                    {item.children.length > 0 && renderOutlineRows(item.children, depth + 1)}
+                    {!isCollapsed && item.children.length > 0 && renderOutlineRows(item.children, depth + 1)}
                   </div>
                 );
               });
             return treeRoots.length > 0 ? (
-              renderOutlineRows(treeRoots, 0)
+              rootCollapsed ? (
+                <div className="rounded-md border border-dashed border-border-variant/70 px-2.5 py-3 text-center text-[10.5px] text-muted">
+                  已折叠 {totalCount} 个下级分支 · 点主对话左侧箭头展开
+                </div>
+              ) : renderOutlineRows(treeRoots, 0)
             ) : (
               <div className="py-6 text-center text-[11px] text-muted">
                 暂无子分支 · 点击右上角「+」或在对话中选中文本一键分叉

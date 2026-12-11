@@ -135,7 +135,8 @@ const INITIAL_NOTES_DEEP_LINK = (() => {
   return { open, max, ref: refParam };
 })();
 import { ClosableTab } from "./components/ClosableTab";
-import { SideChatTabRail, type SideChatRailItem } from "./components/SideChatTabRail";
+import type { SideChatRailItem } from "./components/SideChatTabRail";
+import { SideChatTabBar } from "./components/SideChatTabBar";
 import { TabStrip } from "./components/TabStrip";
 import {
   assignTabToGroup,
@@ -530,13 +531,15 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     catch { return false; }
   });
   const [sideChatGroups, setSideChatGroups] = useState<ChatTabGroup[]>(() => loadTabGroups("side-chat-tab-groups"));
+  // Persist the committed state, not a value computed inside the updater: React may replay the
+  // updater (StrictMode), and a save in there can write a different random group id than the one
+  // the tab bar renders, so a later drag targets a group the stored list does not contain.
   const updateSideChatGroups = useCallback((updater: (current: ChatTabGroup[]) => ChatTabGroup[]) => {
-    setSideChatGroups((current) => {
-      const next = updater(current);
-      saveTabGroups("side-chat-tab-groups", next);
-      return next;
-    });
+    setSideChatGroups((current) => updater(current));
   }, []);
+  useEffect(() => {
+    saveTabGroups("side-chat-tab-groups", sideChatGroups);
+  }, [sideChatGroups]);
   const [codeTabs, setCodeTabs] = useState<CodeTabDef[]>([]);
   const [contentTabOrder, setContentTabOrderState] = useState<string[]>([]);
   const [previewTab, setPreviewTabState] = useState<RightTab | null>(null);
@@ -2638,7 +2641,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
             ) : sideTab && projectId ? (
               <TabBody>
                 {sideSession || sideTab.sessionId === null ? (
-                  <div className="flex min-h-0 flex-1">
+                  <div className="flex min-h-0 flex-1 flex-col">
                     {(() => {
                       const railMap = new Map<string, SideChatRailItem>();
                       const outputTabByKey = new Map<string, ContentTab>();
@@ -2726,7 +2729,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                       }
                       const railItems = [...railMap.values()];
                       return sideChatRailEnabled ? (
-                        <SideChatTabRail
+                        <SideChatTabBar
                           items={railItems}
                           groups={sideChatGroups}
                           collapsed={sideChatRailCollapsed}

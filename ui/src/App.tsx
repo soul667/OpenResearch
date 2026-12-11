@@ -141,6 +141,7 @@ import { TabStrip } from "./components/TabStrip";
 import {
   assignTabToGroup,
   createTabGroup,
+  findTabGroup,
   loadTabGroups,
   removeTabFromGroup,
   renameTabGroup,
@@ -2778,6 +2779,13 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                           onUngroup={(groupId) => updateSideChatGroups((current) => ungroupTabGroup(current, groupId))}
                           onAssignToGroup={(tabKey, groupId) => updateSideChatGroups((current) => assignTabToGroup(current, tabKey, groupId))}
                           onRemoveFromGroup={(tabKey) => updateSideChatGroups((current) => removeTabFromGroup(current, tabKey))}
+                          onGroupTabs={(sourceKey, targetKey) => updateSideChatGroups((current) => {
+                            const existing = findTabGroup(current, targetKey);
+                            if (existing) return assignTabToGroup(current, sourceKey, existing.id);
+                            const name = `${m.sidebar_tab_group_untitled()} ${current.length + 1}`;
+                            const created = createTabGroup(current, { name, tabKey: targetKey });
+                            return assignTabToGroup(created.groups, sourceKey, created.created.id);
+                          })}
                         />
                       ) : null;
                     })()}

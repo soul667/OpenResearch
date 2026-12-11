@@ -383,9 +383,13 @@ export function ResizableEdgeHandles({
           aria-orientation="horizontal"
           aria-label={bottomAriaLabel}
           title="上下拖拽调节高度 · 双击还原"
+          onMouseDown={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
           onPointerDown={(e) => onResizeStart("height", e)}
           onDoubleClick={onResetSize}
-          className={`ms-[10px] flex h-2.5 cursor-ns-resize items-center justify-center transition-opacity ${
+          className={`relative z-20 ms-[10px] flex h-3.5 cursor-ns-resize touch-none select-none items-center justify-center transition-opacity ${
             dragHeightPx !== null ? "opacity-100" : hoverVisibilityClass
           }`}
         >
@@ -397,9 +401,13 @@ export function ResizableEdgeHandles({
         aria-orientation="vertical"
         aria-label={leftAriaLabel}
         title="左右拖拽调节宽度 · 双击还原"
+        onMouseDown={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
         onPointerDown={(e) => onResizeStart("left", e)}
         onDoubleClick={onResetSize}
-        className={`absolute ${sideOffset} top-1/2 z-20 flex h-14 w-4 -translate-y-1/2 cursor-ew-resize items-center justify-center transition-opacity ${
+        className={`absolute ${sideOffset} top-1/2 z-20 flex h-14 w-4 -translate-y-1/2 cursor-ew-resize touch-none select-none items-center justify-center transition-opacity ${
           dragWidthPx !== null ? "opacity-100" : hoverVisibilityClass
         }`}
       >
@@ -410,9 +418,13 @@ export function ResizableEdgeHandles({
         aria-orientation="vertical"
         aria-label={rightAriaLabel}
         title="左右拖拽调节宽度 · 双击还原"
+        onMouseDown={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
         onPointerDown={(e) => onResizeStart("right", e)}
         onDoubleClick={onResetSize}
-        className={`absolute ${sideEndOffset} top-1/2 z-20 flex h-14 w-4 -translate-y-1/2 cursor-ew-resize items-center justify-center transition-opacity ${
+        className={`absolute ${sideEndOffset} top-1/2 z-20 flex h-14 w-4 -translate-y-1/2 cursor-ew-resize touch-none select-none items-center justify-center transition-opacity ${
           dragWidthPx !== null ? "opacity-100" : hoverVisibilityClass
         }`}
       >

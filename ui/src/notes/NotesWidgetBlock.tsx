@@ -11,6 +11,7 @@ import {
   ListFilter,
   ListTree,
   MessageSquareText,
+  MoreHorizontal,
   Plus,
   RotateCcw,
   SlidersHorizontal,
@@ -535,6 +536,22 @@ export const createWidgetBlock = createReactBlockSpec(
         : null;
       const [paperFilters, setPaperFilters] = usePaperFilters(paperFilterKey);
       const [paperCreateRequest, setPaperCreateRequest] = useState<number | null>(null);
+      const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+      const moreMenuRef = useRef<HTMLDivElement>(null);
+      const moreMenuId = useId();
+      useEffect(() => {
+        if (!moreMenuOpen) return;
+        const menu = moreMenuRef.current;
+        if (!menu) return;
+        const owner = menu.ownerDocument;
+        const closeOnOutsidePointerDown = (event: PointerEvent) => {
+          if (event.target instanceof Node && !menu.contains(event.target)) {
+            setMoreMenuOpen(false);
+          }
+        };
+        owner.addEventListener("pointerdown", closeOnOutsidePointerDown, true);
+        return () => owner.removeEventListener("pointerdown", closeOnOutsidePointerDown, true);
+      }, [moreMenuOpen]);
       const paperRequestCounter = useRef(0);
       const papersFilters = useMemo<PaperFilters>(() => ({
         ...paperFilters,
@@ -831,6 +848,7 @@ export const createWidgetBlock = createReactBlockSpec(
             fullscreen={fullscreen}
             onToggleFullscreen={() => setFullscreen((v) => !v)}
             hierarchyEditor={editable ? props.editor : undefined}
+            showHierarchyActions={!isBugList}
             blockId={props.block.id}
             isFloating={Boolean(host.floatingItemIds?.has(`widget:${props.block.id}`))}
             onFloat={
@@ -851,7 +869,7 @@ export const createWidgetBlock = createReactBlockSpec(
             }
             pinActions={pinActions}
             onTogglePinActions={togglePinActions}
-            forceShowActions={drawer !== "none"}
+            forceShowActions={drawer !== "none" || moreMenuOpen}
             widthPx={storedWidthPx}
             dragWidthPx={dragWidthPx}
             dragHeightPx={dragHeightPx}
@@ -862,7 +880,7 @@ export const createWidgetBlock = createReactBlockSpec(
             }
             sizeLabel={`${dragWidthPx ?? (activeWidthPx > 0 ? activeWidthPx : "Auto")} × ${displayHeight}px`}
             assistant={
-              editable
+              editable && !isBugList
                 ? {
                     title: entry.manifest.name,
                     summary: entry.manifest.description || `${entry.manifest.name} (/${entry.manifest.slashCommand || entry.manifest.id})`,
@@ -926,16 +944,16 @@ export const createWidgetBlock = createReactBlockSpec(
               <>
                 {isBugList && (
                   <>
-                    <div data-bug-view-mode-toggle role="group" aria-label="任务视图" className="flex shrink-0 items-center gap-0.5 rounded-md border border-border-variant bg-surface p-0.5">
+                    <div data-bug-view-mode-toggle role="group" aria-label="任务视图" className="flex shrink-0 items-center gap-0.5 rounded-md bg-surface/65 p-0.5">
                       {BUG_VIEW_MODES.map(({ mode, label, title, Icon }) => (
                         <button key={mode} type="button" data-bug-view-mode={mode} aria-pressed={bugViewState.mode === mode}
                           aria-label={title} title={title}
-                          className="inline-flex h-5 cursor-pointer items-center gap-1 whitespace-nowrap rounded px-1.5 text-2xs font-medium text-subtext hover:text-text focus-visible:outline-2 focus-visible:outline-focus aria-pressed:bg-text aria-pressed:text-background"
+                          className="inline-flex h-5 cursor-pointer items-center gap-1 whitespace-nowrap rounded px-1.5 text-2xs font-medium text-muted transition-colors hover:text-text focus-visible:outline-2 focus-visible:outline-focus aria-pressed:bg-background aria-pressed:text-text aria-pressed:shadow-xs"
                           onClick={() => {
                             if (localCollapsed) toggleCollapsed();
                             patchBugViewState({ mode });
                           }}>
-                          <Icon size={12} aria-hidden="true" />{label}
+                          <Icon size={11} aria-hidden="true" />{label}
                         </button>
                       ))}
                     </div>
@@ -993,14 +1011,13 @@ export const createWidgetBlock = createReactBlockSpec(
                     {canEditTasks && (
                       <CapsuleIconButton
                         title="新建任务"
-                        className="group w-auto! shrink-0 gap-1 whitespace-nowrap px-1.5 text-xs"
+                        ariaLabel="新建任务"
                         onClick={() => {
                           if (localCollapsed) toggleCollapsed();
                           setBugCreateRequest(++bugRequestCounter.current);
                         }}
                       >
                         <Plus size={12} aria-hidden="true" />
-                        <span className="text-subtext group-hover:text-text">新建</span>
                       </CapsuleIconButton>
                     )}
                   </>
@@ -1083,55 +1100,136 @@ export const createWidgetBlock = createReactBlockSpec(
                     >
                       <Wand2 size={12} />
                     </CapsuleIconButton>
-                    <CapsuleIconButton
-                      active={drawer === "props"}
-                      onClick={() => {
-                        if (drawer === "props") setDrawer("none");
-                        else {
-                          setPropsDraft(JSON.stringify(parsedProps, null, 2));
-                          setPropsError(null);
-                          setDrawer("props");
-                        }
-                      }}
-                      title="编辑实例数据 (JSON)"
-                      ariaLabel="编辑组件数据"
-                    >
-                      <SlidersHorizontal size={12} />
-                    </CapsuleIconButton>
-                    <CapsuleIconButton
-                      active={drawer === "code"}
-                      onClick={() => {
-                        if (drawer === "code") setDrawer("none");
-                        else {
-                          setCodeDraft(entry.code);
-                          setDrawer("code");
-                        }
-                      }}
-                      title="编辑组件源码（实时热更新）"
-                      ariaLabel="编辑组件源码"
-                    >
-                      <Code2 size={12} />
-                    </CapsuleIconButton>
-                    <CapsuleIconButton
-                      onClick={() => {
-                        if (localCollapsed) setLocalCollapsed(false);
-                        setEditingCaption(true);
-                      }}
-                      title={storedCaption ? "编辑图注" : "添加 LaTeX 图注"}
-                      ariaLabel="编辑组件图注"
-                    >
-                      <MessageSquareText size={12} />
-                    </CapsuleIconButton>
-                    <CapsuleIconButton
-                      onClick={() => props.editor.removeBlocks([props.block])}
-                      title="移除组件块"
-                      ariaLabel="删除组件块"
-                    >
-                      <Trash2 size={12} />
-                    </CapsuleIconButton>
+                    {!isBugList && (
+                      <>
+                        <CapsuleIconButton
+                          active={drawer === "props"}
+                          onClick={() => {
+                            if (drawer === "props") setDrawer("none");
+                            else {
+                              setPropsDraft(JSON.stringify(parsedProps, null, 2));
+                              setPropsError(null);
+                              setDrawer("props");
+                            }
+                          }}
+                          title="编辑实例数据 (JSON)"
+                          ariaLabel="编辑组件数据"
+                        >
+                          <SlidersHorizontal size={12} />
+                        </CapsuleIconButton>
+                        <CapsuleIconButton
+                          active={drawer === "code"}
+                          onClick={() => {
+                            if (drawer === "code") setDrawer("none");
+                            else {
+                              setCodeDraft(entry.code);
+                              setDrawer("code");
+                            }
+                          }}
+                          title="编辑组件源码（实时热更新）"
+                          ariaLabel="编辑组件源码"
+                        >
+                          <Code2 size={12} />
+                        </CapsuleIconButton>
+                        <CapsuleIconButton
+                          onClick={() => {
+                            if (localCollapsed) setLocalCollapsed(false);
+                            setEditingCaption(true);
+                          }}
+                          title={storedCaption ? "编辑图注" : "添加 LaTeX 图注"}
+                          ariaLabel="编辑组件图注"
+                        >
+                          <MessageSquareText size={12} />
+                        </CapsuleIconButton>
+                        <CapsuleIconButton
+                          onClick={() => props.editor.removeBlocks([props.block])}
+                          title="移除组件块"
+                          ariaLabel="删除组件块"
+                        >
+                          <Trash2 size={12} />
+                        </CapsuleIconButton>
+                      </>
+                    )}
                   </>
                 )}
               </>
+            }
+            headerActionsEnd={
+              isBugList && editable ? (
+                <div
+                  ref={moreMenuRef}
+                  className="relative"
+                  onKeyDown={(e) => {
+                    if (e.key === "Tab") e.stopPropagation();
+                    if (e.key === "Escape" && moreMenuOpen) {
+                      e.stopPropagation();
+                      setMoreMenuOpen(false);
+                      moreMenuRef.current?.querySelector("button")?.focus();
+                    }
+                  }}
+                >
+                  <CapsuleIconButton
+                    active={moreMenuOpen}
+                    ariaExpanded={moreMenuOpen}
+                    ariaControls={moreMenuOpen ? moreMenuId : undefined}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setMoreMenuOpen((open) => !open);
+                    }}
+                    title="组件操作菜单"
+                    ariaLabel="更多组件操作"
+                  >
+                    <MoreHorizontal size={13} />
+                  </CapsuleIconButton>
+                  {moreMenuOpen && (
+                    <div
+                      id={moreMenuId}
+                      onClick={(e) => e.stopPropagation()}
+                      className="absolute end-0 top-7 z-40 w-max min-w-40 rounded-lg border border-border bg-background p-1 text-xs text-text shadow-xl"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          if (drawer === "code") setDrawer("none");
+                          else {
+                            setCodeDraft(entry.code);
+                            setDrawer("code");
+                          }
+                        }}
+                        className="flex h-7 w-full cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2 hover:bg-surface"
+                      >
+                        <Code2 size={11.5} className="text-subtext" />
+                        <span>编辑组件源码</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          if (localCollapsed) setLocalCollapsed(false);
+                          setEditingCaption(true);
+                        }}
+                        className="flex h-7 w-full cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2 hover:bg-surface"
+                      >
+                        <MessageSquareText size={11.5} className="text-subtext" />
+                        <span>{storedCaption ? "编辑图注" : "添加 LaTeX 图注"}</span>
+                      </button>
+                      <div className="my-1 border-t border-border-variant" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          props.editor.removeBlocks([props.block]);
+                        }}
+                        className="flex h-7 w-full cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2 text-accent-red hover:bg-surface"
+                      >
+                        <Trash2 size={11.5} />
+                        <span>移除组件块</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : undefined
             }
             footer={
               !localCollapsed ? (

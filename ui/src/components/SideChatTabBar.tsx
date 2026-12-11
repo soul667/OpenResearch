@@ -50,6 +50,7 @@ export function SideChatTabBar({
   onUngroup,
   onAssignToGroup,
   onRemoveFromGroup,
+  onGroupTabs,
 }: {
   items: readonly SideChatRailItem[];
   groups: readonly ChatTabGroup[];
@@ -64,6 +65,7 @@ export function SideChatTabBar({
   onUngroup: (groupId: string) => void;
   onAssignToGroup: (tabKey: string, groupId: string) => void;
   onRemoveFromGroup: (tabKey: string) => void;
+  onGroupTabs?: (sourceKey: string, targetKey: string) => void;
 }) {
   const { portalContainer } = useContext(WorkspaceDomContext);
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
@@ -100,7 +102,10 @@ export function SideChatTabBar({
     setEditingGroupId(group.id);
   };
 
-  const renderTab = (item: SideChatRailItem, palette?: TabGroupPalette) => (
+  const renderTab = (item: SideChatRailItem, palette?: TabGroupPalette, groupId?: string) => {
+    const tabDropKey = `tab:${item.key}`;
+    const isTabDropTarget = dragOverTarget === tabDropKey;
+    return (
     <div
       key={item.key}
       role="tab"
@@ -113,6 +118,30 @@ export function SideChatTabBar({
         event.dataTransfer.setData(SIDE_CHAT_DRAG_MIME, item.key);
         event.dataTransfer.effectAllowed = "move";
       }}
+      onDragOver={(event) => {
+        if (!isTabDrag(event.dataTransfer)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.dataTransfer.dropEffect = "move";
+        if (dragOverTarget !== tabDropKey) setDragOverTarget(tabDropKey);
+      }}
+      onDragLeave={(event) => {
+        const next = event.relatedTarget;
+        if (next instanceof Node && event.currentTarget.contains(next)) return;
+        if (dragOverTarget === tabDropKey) setDragOverTarget(null);
+      }}
+      onDrop={(event) => {
+        event.stopPropagation();
+        dropTab(event, (sourceKey) => {
+          if (sourceKey === item.key) return;
+          if (groupId) {
+            onAssignToGroup(sourceKey, groupId);
+          } else if (onGroupTabs) {
+            onGroupTabs(sourceKey, item.key);
+          }
+        });
+      }}
+      onDragEnd={() => setDragOverTarget(null)}
       onContextMenu={(event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -125,9 +154,11 @@ export function SideChatTabBar({
         onSelectItem(item);
       }}
       className={`group/side-tab relative flex h-7 max-w-40 shrink-0 cursor-pointer items-center gap-1 rounded-md border ps-1.5 pe-1 text-xs transition-colors select-none ${
-        item.active
-          ? "border-border-strong bg-panel font-medium text-text"
-          : "border-transparent text-subtext hover:bg-surface hover:text-text"
+        isTabDropTarget
+          ? "border-focus bg-surface ring-1 ring-focus text-text"
+          : item.active
+            ? "border-border-strong bg-panel font-medium text-text"
+            : "border-transparent text-subtext hover:bg-surface hover:text-text"
       }`}
     >
       {item.kind === "side" ? (
@@ -167,7 +198,8 @@ export function SideChatTabBar({
         />
       )}
     </div>
-  );
+    );
+  };
 
   if (collapsed) {
     const activeItem = items.find((item) => item.active);
@@ -212,7 +244,7 @@ export function SideChatTabBar({
   const otherGroups = itemMenu ? groups.filter((group) => group.id !== menuActiveGroup?.id) : [];
 
   return (
-    <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border-variant bg-background px-1.5 select-none">
+    <div className="flex min-h-9 shrink-0 items-center gap-1 border-b border-border-variant bg-background px-1.5 py-1 select-none">
       <span className="shrink-0 truncate pe-1 text-xs font-medium text-subtext">{m.side_chat_open()}</span>
       <div className="flex shrink-0 items-center gap-0.5 text-subtext">
         <Tooltip content={m.chat_panel_new_chat()}>
@@ -339,7 +371,7 @@ export function SideChatTabBar({
                     <span className="truncate">{m.sidebar_tab_group_empty()}</span>
                   </span>
                 ) : (
-                  expanded && members.map((item) => renderTab(item, palette))
+                  expanded && members.map((item) => renderTab(item, palette, group.id))
                 )}
               </div>
             );

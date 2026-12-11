@@ -287,11 +287,12 @@ export const NotesChatMindMap = memo(function NotesChatMindMap({
   treeRoots,
   totalCount,
   selectedSideId,
-  heightPx,
+  heightPx: _heightPx,
   editable,
   creatingBranch,
   onSelectSide,
   onCreateBranch,
+  onReparentBranch,
   onClose,
   onOpenSession,
 }: {
@@ -306,9 +307,29 @@ export const NotesChatMindMap = memo(function NotesChatMindMap({
   creatingBranch: boolean;
   onSelectSide: (sessionId: string | null) => void;
   onCreateBranch: (parentSessionId: string, excerpt?: string, question?: string) => Promise<void>;
+  onReparentBranch?: (sourceId: string, targetParentId: string) => void;
   onClose: () => void;
   onOpenSession: (sessionId: string) => void;
 }) {
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
+  const BRANCH_DRAG_MIME = "application/x-openresearch-chat-branch";
+  const subtreeContains = useCallback(
+    (roots: readonly SideChatTreeNode<ChatSession>[], ancestorId: string, targetId: string): boolean => {
+      const findNode = (nodes: readonly SideChatTreeNode<ChatSession>[]): SideChatTreeNode<ChatSession> | null => {
+        for (const n of nodes) {
+          if (n.session.id === ancestorId) return n;
+          const found = findNode(n.children);
+          if (found) return found;
+        }
+        return null;
+      };
+      const hasDesc = (node: SideChatTreeNode<ChatSession>): boolean =>
+        node.session.id === targetId || node.children.some(hasDesc);
+      const start = findNode(roots);
+      return start ? hasDesc(start) : false;
+    },
+    [],
+  );
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   /** Folded forks: only their descendants disappear; the node and its transcript stay intact. */
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
@@ -538,8 +559,8 @@ export const NotesChatMindMap = memo(function NotesChatMindMap({
 
   return (
     <div
-      style={{ height: `${heightPx}px` }}
-      className="orx-mindmap-flow relative flex w-full min-w-0 shrink-0 flex-col overflow-hidden border-t border-border-variant bg-canvas/60 @[600px]/chatembed:w-auto @[600px]/chatembed:min-w-[290px] @[600px]/chatembed:flex-1 @[600px]/chatembed:shrink @[600px]/chatembed:border-s @[600px]/chatembed:border-t-0"
+      style={{ height: "100%" }}
+      className="orx-mindmap-flow relative flex h-full min-h-0 w-full min-w-0 shrink-0 flex-col overflow-hidden border-t border-border-variant bg-canvas/60 @[600px]/chatembed:w-auto @[600px]/chatembed:min-w-[240px] @[600px]/chatembed:flex-1 @[600px]/chatembed:shrink @[600px]/chatembed:border-s @[600px]/chatembed:border-t-0"
     >
       {/* Minimal Icon-Only Floating Corner Toolbar */}
       <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex items-center justify-between">
@@ -620,7 +641,29 @@ export const NotesChatMindMap = memo(function NotesChatMindMap({
 
       {graphStyle === "outline" ? (
         <div className="flex h-full flex-col gap-0.5 overflow-y-auto px-3 pb-3 pt-9 text-xs">
-          <div className="group/root mb-1 flex min-w-0 items-center gap-1.5 px-1 text-[10.5px] text-muted">
+          <div
+            onDragOver={(e) => {
+              if (!onReparentBranch || !e.dataTransfer.types.includes(BRANCH_DRAG_MIME)) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+              if (dragOverId !== rootSessionId) setDragOverId(rootSessionId);
+            }}
+            onDragLeave={(e) => {
+              const next = e.relatedTarget;
+              if (next instanceof Node && e.currentTarget.contains(next)) return;
+              if (dragOverId === rootSessionId) setDragOverId(null);
+            }}
+            onDrop={(e) => {
+              setDragOverId(null);
+              const sourceId = e.dataTransfer.getData(BRANCH_DRAG_MIME);
+              if (!sourceId || !onReparentBranch) return;
+              e.preventDefault();
+              onReparentBranch(sourceId, rootSessionId);
+            }}
+            className={`group/root mb-1 flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-[10.5px] text-muted transition-colors ${
+              dragOverId === rootSessionId ? "bg-surface ring-1 ring-focus" : ""
+            }`}
+          >
             {totalCount > 0 ? (
               <button
                 type="button"
@@ -668,11 +711,40 @@ export const NotesChatMindMap = memo(function NotesChatMindMap({
                 return (
                   <div key={sid} className="flex flex-col">
                     <div
+                      draggable={Boolean(onReparentBranch)}
+                      onDragStart={(e) => {
+                        if (!onReparentBranch) return;
+                        e.stopPropagation();
+                        e.dataTransfer.setData(BRANCH_DRAG_MIME, sid);
+                        e.dataTransfer.effectAllowed = "move";
+                      }}
+                      onDragOver={(e) => {
+                        if (!onReparentBranch || !e.dataTransfer.types.includes(BRANCH_DRAG_MIME)) return;
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = "move";
+                        if (dragOverId !== sid) setDragOverId(sid);
+                      }}
+                      onDragLeave={(e) => {
+                        const next = e.relatedTarget;
+                        if (next instanceof Node && e.currentTarget.contains(next)) return;
+                        if (dragOverId === sid) setDragOverId(null);
+                      }}
+                      onDrop={(e) => {
+                        setDragOverId(null);
+                        const sourceId = e.dataTransfer.getData(BRANCH_DRAG_MIME);
+                        if (!sourceId || !onReparentBranch || sourceId === sid) return;
+                        if (subtreeContains(treeRoots, sourceId, sid)) return;
+                        e.preventDefault();
+                        onReparentBranch(sourceId, sid);
+                      }}
+                      onDragEnd={() => setDragOverId(null)}
                       style={{ paddingInlineStart: `${depth * 14 + 6}px` }}
                       className={`group/orow flex items-center gap-1.5 rounded-md py-1 pe-1.5 transition-colors ${
-                        isSelected
-                          ? "bg-panel font-medium text-text"
-                          : "text-subtext hover:bg-surface/80 hover:text-text"
+                        dragOverId === sid
+                          ? "bg-surface ring-1 ring-focus text-text"
+                          : isSelected
+                            ? "bg-panel font-medium text-text"
+                            : "text-subtext hover:bg-surface/80 hover:text-text"
                       }`}
                     >
                       {item.children.length > 0 ? (

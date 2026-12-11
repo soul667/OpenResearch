@@ -42,6 +42,15 @@ export function startSymmetricalResize(opts: {
   if (!boxEl) return;
   event.preventDefault();
   event.stopPropagation();
+  const handleEl = event.currentTarget;
+  const pointerId = event.pointerId;
+  try {
+    handleEl.setPointerCapture(pointerId);
+  } catch {}
+  const prevUserSelect = document.body.style.userSelect;
+  const prevCursor = document.body.style.cursor;
+  document.body.style.userSelect = "none";
+  document.body.style.cursor = axis === "height" ? "ns-resize" : "ew-resize";
 
   const startX = event.clientX;
   const startY = event.clientY;
@@ -86,6 +95,13 @@ export function startSymmetricalResize(opts: {
     window.removeEventListener("pointermove", onMove);
     window.removeEventListener("pointerup", onUp);
     window.removeEventListener("pointercancel", onUp);
+    try {
+      if (handleEl.hasPointerCapture(pointerId)) {
+        handleEl.releasePointerCapture(pointerId);
+      }
+    } catch {}
+    document.body.style.userSelect = prevUserSelect;
+    document.body.style.cursor = prevCursor;
     if (touchesHeight && scrollCanvas) {
       scrollCanvas.style.minHeight = prevMinHeight;
     }

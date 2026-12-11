@@ -29,6 +29,7 @@ import {
   Brain,
   CheckCircle2,
   ChevronRight,
+  Copy,
   CornerDownLeft,
   ExternalLink,
   GitBranch,
@@ -45,6 +46,7 @@ import {
   Send,
   Sparkles,
   Trash2,
+  Wand2,
   Wrench,
   X,
   XCircle,
@@ -2567,6 +2569,41 @@ export const createChatEmbedBlock = createReactBlockSpec(
       const [moreMenuOpen, setMoreMenuOpen] = useState(false);
       const moreMenuRef = useRef<HTMLDivElement>(null);
       const moreMenuId = useId();
+      const [iterateOpen, setIterateOpen] = useState(false);
+      const [iteratePrompt, setIteratePrompt] = useState("");
+      const [sendingIterate, setSendingIterate] = useState(false);
+
+      const buildChatIterateInstruction = useCallback(
+        (prompt: string) =>
+          [
+            `请持续修改 OpenResearch Notes 的内嵌 Chat 组件（ui/src/notes/NotesChatEmbed.tsx）：`,
+            prompt.trim() || "请优化该内嵌 Chat 组件的交互与细节体验。",
+          ].join("\n"),
+        [],
+      );
+
+      const handleSendIterateToAi = useCallback(async () => {
+        const text = buildChatIterateInstruction(iteratePrompt);
+        if (host.currentSessionId) {
+          setSendingIterate(true);
+          try {
+            await workspace.api.sendChatMessage(host.currentSessionId, text, {});
+            void workspace.queries.refreshChatMessages(host.currentSessionId).catch(() => {});
+            showAlert("已发给当前对话执行持续修改", "success");
+            setIteratePrompt("");
+            setIterateOpen(false);
+          } catch (err) {
+            showAlert(err instanceof Error ? err.message : String(err), "error");
+          } finally {
+            setSendingIterate(false);
+          }
+        } else {
+          if (await copyToClipboard(text)) {
+            showAlert("已复制持续修改指令", "success");
+            setIterateOpen(false);
+          }
+        }
+      }, [buildChatIterateInstruction, host.currentSessionId, iteratePrompt, workspace.api, workspace.queries]);
 
       useEffect(() => {
         if (!moreMenuOpen) return;
@@ -2761,13 +2798,50 @@ export const createChatEmbedBlock = createReactBlockSpec(
       const assistantLiveSession = projectSessionsQuery.data?.find((s) => s.id === assistantSessionId)
         ?? allSessionsQuery.data?.find((s) => s.id === assistantSessionId);
 
+      const [branchParentOverrides, setBranchParentOverrides] = useState<Record<string, string>>(() => {
+        if (!sessionId || typeof window === "undefined") return {};
+        try {
+          const raw = window.localStorage.getItem(`orx:chat-branch-parents:${sessionId}`);
+          return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+        } catch {
+          return {};
+        }
+      });
+      useEffect(() => {
+        if (!sessionId || typeof window === "undefined") {
+          setBranchParentOverrides({});
+          return;
+        }
+        try {
+          const raw = window.localStorage.getItem(`orx:chat-branch-parents:${sessionId}`);
+          setBranchParentOverrides(raw ? (JSON.parse(raw) as Record<string, string>) : {});
+        } catch {
+          setBranchParentOverrides({});
+        }
+      }, [sessionId]);
+      const handleReparentBranch = useCallback((sourceId: string, targetParentId: string) => {
+        if (!sessionId || !sourceId || !targetParentId || sourceId === targetParentId) return;
+        setBranchParentOverrides((prev) => {
+          const next = { ...prev, [sourceId]: targetParentId };
+          try {
+            window.localStorage.setItem(`orx:chat-branch-parents:${sessionId}`, JSON.stringify(next));
+          } catch {}
+          return next;
+        });
+      }, [sessionId]);
+
       const sideTree = useMemo(
         () => buildSideChatTree(
           filterOutAssistantSessions(projectSessionsQuery.data ?? [], assistantSessionId)
-            .filter((row) => !row.title?.startsWith(COPILOT_SESSION_TITLE_PREFIX)),
+            .filter((row) => !row.title?.startsWith(COPILOT_SESSION_TITLE_PREFIX))
+            .map((row) =>
+              branchParentOverrides[row.id]
+                ? { ...row, sideParentSessionId: branchParentOverrides[row.id] }
+                : row,
+            ),
           sessionId,
         ),
-        [assistantSessionId, projectSessionsQuery.data, sessionId],
+        [assistantSessionId, branchParentOverrides, projectSessionsQuery.data, sessionId],
       );
       const branchSummaries = useMemo(() => flattenSideTreeForContext(sideTree.roots, { selectedSideId }), [selectedSideId, sideTree.roots]);
 
@@ -3599,7 +3673,7 @@ export const createChatEmbedBlock = createReactBlockSpec(
           onTogglePinActions={togglePinActions}
           showPinButton={props.block.props.showPinButton}
           hideActions={renamingTitle && !fullscreen}
-          forceShowActions={picking || localSideMapOpen || moreMenuOpen}
+          forceShowActions={picking || localSideMapOpen || moreMenuOpen || iterateOpen}
           renderBody={Boolean(sessionId) && !pickerOpen}
           widthPx={storedWidthPx}
           dragWidthPx={dragWidthPx}
@@ -3806,156 +3880,172 @@ export const createChatEmbedBlock = createReactBlockSpec(
                   <GitBranch size={13} />
                 </CapsuleIconButton>
               )}
-              {sessionId ? (
-                <div
-                  ref={moreMenuRef}
-                  className="relative"
-                  onKeyDown={(e) => {
-                    // Let Tab navigate the menu instead of changing block hierarchy.
-                    if (e.key === "Tab") e.stopPropagation();
-                    if (e.key === "Escape" && moreMenuOpen) {
-                      e.stopPropagation();
-                      setMoreMenuOpen(false);
-                      moreMenuRef.current?.querySelector("button")?.focus();
-                    }
+              {sessionId && editable && (
+                <CapsuleIconButton
+                  active={iterateOpen}
+                  ariaPressed={iterateOpen}
+                  title="持续修改此 Chat 组件"
+                  ariaLabel="持续修改"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIterateOpen((v) => !v);
                   }}
                 >
-                  <CapsuleIconButton
-                    active={moreMenuOpen}
-                    ariaExpanded={moreMenuOpen}
-                    ariaControls={moreMenuOpen ? moreMenuId : undefined}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setMoreMenuOpen((open) => !open);
-                    }}
-                    title="对话操作菜单"
-                    ariaLabel="更多对话操作"
+                  <Wand2 size={12} />
+                </CapsuleIconButton>
+              )}
+            </>
+          }
+          headerActionsEnd={
+            sessionId ? (
+              <div
+                ref={moreMenuRef}
+                className="relative"
+                onKeyDown={(e) => {
+                  // Let Tab navigate the menu instead of changing block hierarchy.
+                  if (e.key === "Tab") e.stopPropagation();
+                  if (e.key === "Escape" && moreMenuOpen) {
+                    e.stopPropagation();
+                    setMoreMenuOpen(false);
+                    moreMenuRef.current?.querySelector("button")?.focus();
+                  }
+                }}
+              >
+                <CapsuleIconButton
+                  active={moreMenuOpen}
+                  ariaExpanded={moreMenuOpen}
+                  ariaControls={moreMenuOpen ? moreMenuId : undefined}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setMoreMenuOpen((open) => !open);
+                  }}
+                  title="对话操作菜单"
+                  ariaLabel="更多对话操作"
+                >
+                  <MoreHorizontal size={13} />
+                </CapsuleIconButton>
+                {moreMenuOpen && (
+                  <div
+                    id={moreMenuId}
+                    onClick={(e) => e.stopPropagation()}
+                    className="absolute end-0 top-7 z-40 w-max min-w-44 rounded-lg border border-border bg-background p-1 text-xs text-text shadow-xl"
                   >
-                    <MoreHorizontal size={13} />
-                  </CapsuleIconButton>
-                  {moreMenuOpen && (
-                    <div
-                      id={moreMenuId}
-                      onClick={(e) => e.stopPropagation()}
-                      className="absolute end-0 top-7 z-40 w-42 rounded-lg border border-border bg-background p-1 text-xs text-text shadow-xl"
-                    >
-                      {editable && (
-                        <>
-                          <div role="group" aria-label="顶部按钮">
-                            {CHAT_HEADER_BUTTONS.map(([key, label]) => (
-                              <label key={key} className="flex min-h-7 cursor-pointer items-center gap-2 rounded px-2 hover:bg-surface">
-                                <input
-                                  type="checkbox"
-                                  checked={props.block.props[key]}
-                                  onChange={(event) => {
-                                    props.editor.updateBlock(props.block, { props: { [key]: event.currentTarget.checked } });
-                                  }}
-                                />
-                                {label}
-                              </label>
-                            ))}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              if (await copyToClipboard(NEW_CHAT_HEADER_BUTTON_PROMPT)) {
-                                setMoreMenuOpen(false);
-                                moreMenuRef.current?.querySelector("button")?.focus();
-                              }
-                            }}
-                            className="flex min-h-7 w-full cursor-pointer items-center gap-2 rounded px-2 text-start hover:bg-surface"
-                          >
-                            <Plus size={13} className="shrink-0 text-subtext" />
-                            {m.notes_chat_copy_new_toolbar_button_prompt()}
-                          </button>
-                          <div className="my-1 border-t border-border-variant" />
-                        </>
-                      )}
-                      {editable && (
+                    {editable && (
+                      <>
+                        <div role="group" aria-label="顶部按钮">
+                          {CHAT_HEADER_BUTTONS.map(([key, label]) => (
+                            <label key={key} className="flex min-h-7 cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2 hover:bg-surface">
+                              <input
+                                type="checkbox"
+                                checked={props.block.props[key]}
+                                onChange={(event) => {
+                                  props.editor.updateBlock(props.block, { props: { [key]: event.currentTarget.checked } });
+                                }}
+                              />
+                              {label}
+                            </label>
+                          ))}
+                        </div>
                         <button
                           type="button"
-                          onClick={() => {
-                            setMoreMenuOpen(false);
-                            startRenameTitle();
+                          onClick={async () => {
+                            if (await copyToClipboard(NEW_CHAT_HEADER_BUTTON_PROMPT)) {
+                              setMoreMenuOpen(false);
+                              moreMenuRef.current?.querySelector("button")?.focus();
+                            }
                           }}
-                          className="flex h-7 w-full cursor-pointer items-center gap-2 rounded px-2 hover:bg-surface"
+                          className="flex min-h-7 w-full cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2 text-start hover:bg-surface"
                         >
-                          <Pencil size={11.5} className="text-subtext" />
-                          <span>重命名标题</span>
+                          <Plus size={13} className="shrink-0 text-subtext" />
+                          <span>{m.notes_chat_copy_new_toolbar_button_prompt()}</span>
                         </button>
-                      )}
-                      {editable && paneMeta.latestAssistantMd && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMoreMenuOpen(false);
-                            void handleExtractMarkdown(paneMeta.latestAssistantMd!);
-                          }}
-                          className="flex h-7 w-full cursor-pointer items-center gap-2 rounded px-2 hover:bg-surface"
-                        >
-                          <ArrowDownToLine size={11.5} className="text-subtext" />
-                          <span>摘录最新回复</span>
-                        </button>
-                      )}
-                      {editable && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMoreMenuOpen(false);
-                            setPicking((v) => !v);
-                            if (localCollapsed) setLocalCollapsed(false);
-                          }}
-                          className="flex h-7 w-full cursor-pointer items-center gap-2 rounded px-2 hover:bg-surface"
-                        >
-                          <ArrowLeftRight size={11.5} className="text-subtext" />
-                          <span>切换绑定对话</span>
-                        </button>
-                      )}
+                        <div className="my-1 border-t border-border-variant" />
+                      </>
+                    )}
+                    {editable && (
                       <button
                         type="button"
                         onClick={() => {
                           setMoreMenuOpen(false);
-                          handleOpenSessionInMain(sessionId);
+                          startRenameTitle();
                         }}
-                        className="flex h-7 w-full cursor-pointer items-center gap-2 rounded px-2 hover:bg-surface"
+                        className="flex h-7 w-full cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2 hover:bg-surface"
                       >
-                        <ExternalLink size={11.5} className="text-subtext" />
-                        <span>在主栏打开</span>
+                        <Pencil size={11.5} className="text-subtext" />
+                        <span>重命名标题</span>
                       </button>
-                      {editable && (
-                        <>
-                          <div className="my-1 border-t border-border-variant" />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setMoreMenuOpen(false);
-                              handleRemoveBlock();
-                            }}
-                            className="flex h-7 w-full cursor-pointer items-center gap-2 rounded px-2 text-accent-red hover:bg-surface"
-                          >
-                            <Trash2 size={11.5} />
-                            <span>移除此块</span>
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                editable && (
-                  <CapsuleIconButton
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleRemoveBlock();
-                    }}
-                    title="移除空块"
-                    ariaLabel="移除对话块"
-                  >
-                    <X size={12} />
-                  </CapsuleIconButton>
-                )
-              )}
-            </>
+                    )}
+                    {editable && paneMeta.latestAssistantMd && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          void handleExtractMarkdown(paneMeta.latestAssistantMd!);
+                        }}
+                        className="flex h-7 w-full cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2 hover:bg-surface"
+                      >
+                        <ArrowDownToLine size={11.5} className="text-subtext" />
+                        <span>摘录最新回复</span>
+                      </button>
+                    )}
+                    {editable && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          setPicking((v) => !v);
+                          if (localCollapsed) setLocalCollapsed(false);
+                        }}
+                        className="flex h-7 w-full cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2 hover:bg-surface"
+                      >
+                        <ArrowLeftRight size={11.5} className="text-subtext" />
+                        <span>切换绑定对话</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        handleOpenSessionInMain(sessionId);
+                      }}
+                      className="flex h-7 w-full cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2 hover:bg-surface"
+                    >
+                      <ExternalLink size={11.5} className="text-subtext" />
+                      <span>在主栏打开</span>
+                    </button>
+                    {editable && (
+                      <>
+                        <div className="my-1 border-t border-border-variant" />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMoreMenuOpen(false);
+                            handleRemoveBlock();
+                          }}
+                          className="flex h-7 w-full cursor-pointer items-center gap-2 whitespace-nowrap rounded px-2 text-accent-red hover:bg-surface"
+                        >
+                          <Trash2 size={11.5} />
+                          <span>移除此块</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+              editable && (
+                <CapsuleIconButton
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleRemoveBlock();
+                  }}
+                  title="移除空块"
+                  ariaLabel="移除对话块"
+                >
+                  <X size={12} />
+                </CapsuleIconButton>
+              )
+            )
           }
           subHeader={
             pickerOpen ? (
@@ -4124,11 +4214,69 @@ export const createChatEmbedBlock = createReactBlockSpec(
               </div>
             ) : null
           }
+          footer={
+            iterateOpen && editable ? (
+              <div
+                onKeyDown={(e) => e.stopPropagation()}
+                className="ms-[10px] mt-1.5 flex items-center gap-1.5 rounded-md border border-border bg-surface/75 px-2.5 py-1.5 text-xs"
+              >
+                <Wand2 size={13} className="shrink-0 text-subtext" />
+                <input
+                  autoFocus
+                  value={iteratePrompt}
+                  onChange={(e) => setIteratePrompt(e.target.value)}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      void handleSendIterateToAi();
+                    } else if (e.key === "Escape") {
+                      setIterateOpen(false);
+                    }
+                  }}
+                  placeholder={`输入 Chat 组件迭代需求，${host.currentSessionId ? "回车直发当前 AI 对话" : "回车复制迭代指令"}…`}
+                  className="orx-ghost-input min-w-0 flex-1 text-xs text-text placeholder:text-muted"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    void copyToClipboard(buildChatIterateInstruction(iteratePrompt)).then(() =>
+                      showAlert("已复制持续修改指令", "success"),
+                    )
+                  }
+                  title="复制持续修改指令"
+                  className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded text-subtext hover:bg-panel hover:text-text"
+                >
+                  <Copy size={12} />
+                </button>
+                <button
+                  type="button"
+                  disabled={sendingIterate}
+                  onClick={() => void handleSendIterateToAi()}
+                  title={host.currentSessionId ? "发送到当前 OpenResearch 对话" : "复制迭代指令"}
+                  className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded bg-text text-background hover:opacity-90 disabled:opacity-45"
+                >
+                  <CornerDownLeft size={12} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIterateOpen(false)}
+                  title="关闭"
+                  className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted hover:bg-panel hover:text-text"
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            ) : undefined
+          }
         >
           <div
             ref={observePaneArea}
             className="flex min-h-0 min-w-0 flex-1 flex-col items-stretch overflow-hidden @[600px]/chatembed:flex-row"
-            style={paneStyle}
+            style={{
+              ...paneStyle,
+              ...(fullscreen ? {} : { height: `${paneRenderHeight + (editable ? 92 : 24)}px` }),
+            }}
             data-chat-panes={paneHasMap ? (paneHasSide ? "3" : "2") : "1"}
           >
           <div
@@ -4142,7 +4290,7 @@ export const createChatEmbedBlock = createReactBlockSpec(
               session={liveSession}
               projectId={effectiveProjectId}
               heightPx={paneRenderHeight}
-              fillHeight={fullscreen}
+              fillHeight
               editable={editable}
               initialBusy={mainSessionBusy}
               composerRef={composerRef}
@@ -4194,6 +4342,7 @@ export const createChatEmbedBlock = createReactBlockSpec(
                 creatingBranch={creatingBranch}
                 onSelectSide={setSelectedSideId}
                 onCreateBranch={async (parentId, excerpt, question) => { await handleStartSideBranch(parentId, excerpt, question); }}
+                onReparentBranch={handleReparentBranch}
                 onClose={toggleSideMap}
                 onOpenSession={handleOpenSessionInMain}
               />
@@ -4268,7 +4417,7 @@ export const createChatEmbedBlock = createReactBlockSpec(
                 session={selectedSideSession}
                 projectId={selectedSideSession.projectId || effectiveProjectId}
                 heightPx={Math.max(168, paneRenderHeight - 28)}
-                fillHeight={fullscreen}
+                fillHeight
                 editable={editable}
                 initialBusy={selectedSideSession.busy}
                 composerDensity={appearance.composerDensity}

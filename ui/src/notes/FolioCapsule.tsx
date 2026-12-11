@@ -725,6 +725,7 @@ export function FolioCapsule({
   assistant,
   headerLeft,
   headerActions,
+  headerActionsEnd,
   subHeader,
   renderBody = true,
   widthPx = 0,
@@ -766,6 +767,7 @@ export function FolioCapsule({
   assistant?: FolioAssistantConfig;
   headerLeft: React.ReactNode;
   headerActions?: React.ReactNode;
+  headerActionsEnd?: React.ReactNode;
   subHeader?: React.ReactNode;
   renderBody?: boolean;
   widthPx?: number;
@@ -846,7 +848,9 @@ export function FolioCapsule({
       ref={boxRef}
       tabIndex={-1}
       draggable={false}
-      onDragStart={(e) => e.preventDefault()}
+      onDragStart={(e) => {
+        if (e.target === e.currentTarget) e.preventDefault();
+      }}
       onKeyDown={handleCapsuleKeyDown}
       style={!fullscreen ? centeredResizableWidthStyle(effectiveWidthPx) : undefined}
       {...dataAttributes}
@@ -1005,6 +1009,7 @@ export function FolioCapsule({
                 <Pin size={11.5} className={pinActions ? "" : "rotate-45 opacity-75"} />
               </CapsuleIconButton>
             )}
+            {headerActionsEnd}
           </div>
         )}
       </div>
